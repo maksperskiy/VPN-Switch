@@ -1,0 +1,22 @@
+{
+  "vpns": [
+    {
+      "id": "plonq",
+      "name": "PLONQ",
+      "source": "networkmanager",
+      "enabled": true,
+      "status": "connected",
+      "iface": "tun0",
+      "routing_table": 100
+    },
+    {
+      "id": "ibs",
+      "name": "IBS DMZ",
+      "source": "cisco_anyconnect",
+      "enabled": true,
+      "status": "disconnected",
+      "iface": null,
+      "routing_table": 101
+    }
+  ]
+}

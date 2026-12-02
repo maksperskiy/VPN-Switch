@@ -1,0 +1,18 @@
+[package]
+name = "vpn-switch"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "VPN Switch CLI"
+
+[[bin]]
+name = "vpn-switch"
+path = "src/main.rs"
+
+[dependencies]
+vpn_switch_core = { workspace = true }
+clap = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }

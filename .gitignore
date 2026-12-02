@@ -1,0 +1,52 @@
+# Dot directories at repo root (.cargo, .rustup, .cursor, .claude, .git, …)
+# (.gitignore itself is a file and stays tracked)
+/.*/
+
+# Rust / Cargo
+/target/
+**/*.rs.bk
+*.pdb
+
+# Docs: design/spec tooling (not product docs)
+/docs/spec/
+/docs/superpowers/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+*~
+*.swp
+*.swo
+.idea/
+*.iml
+.vscode/
+*.code-workspace
+
+# Env / secrets / local config
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials
+**/secrets/
+
+# Packaging / build artifacts
+*.deb
+*.ddeb
+*.tar.gz
+*.rpm
+/debian/files
+/debian/.debhelper/
+/debian/vpn-switch/
+
+# Logs / coverage / misc
+*.log
+coverage/
+lcov.info
+*.profraw
+*.profdata
+
+# Python / node leftovers (if any tooling appears)
+__pycache__/
+node_modules/

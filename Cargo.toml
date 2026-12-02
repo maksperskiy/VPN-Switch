@@ -1,0 +1,31 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/vpn_switch_core",
+    "crates/vpn-switch",
+    "crates/vpn-switch-gui",
+    "crates/vpn-switch-priv",
+]
+
+[workspace.package]
+edition = "2021"
+license = "MIT"
+version = "0.1.0"
+
+[workspace.dependencies]
+vpn_switch_core = { path = "crates/vpn_switch_core" }
+serde = { version = "1", features = ["derive"] }
+serde_yaml = "0.9"
+serde_json = "1"
+thiserror = "2"
+clap = { version = "4", features = ["derive"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+ipnet = { version = "2", features = ["serde"] }
+regex = "1"
+eframe = { version = "0.31", default-features = true }
+egui = "0.31"
+tray-icon = "0.19"
+image = { version = "0.25", default-features = false, features = ["png"] }
+rfd = "0.15"
+dns-lookup = "2"

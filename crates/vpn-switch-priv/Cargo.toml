@@ -1,0 +1,13 @@
+[package]
+name = "vpn-switch-priv"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Whitelisted pkexec helper for vpn-switch netadmin ops"
+
+[[bin]]
+name = "vpn-switch-priv"
+path = "src/main.rs"
+
+[dependencies]
+vpn_switch_core = { workspace = true }

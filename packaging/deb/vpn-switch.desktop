@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=VPN Switch
+GenericName=VPN route manager
+Comment=Manage corporate VPN tunnels and selective routes
+Exec=vpn-switch-gui
+Icon=vpn-switch
+Terminal=false
+Categories=Network;System;
+Keywords=VPN;AnyConnect;NetworkManager;routes;
+StartupNotify=true

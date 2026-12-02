@@ -1,0 +1,16 @@
+vpn_switch_export:
+  version: 1
+  scope: group
+  vpn_id: plonq
+  group:
+    id: core
+    name: Core services
+    enabled: true
+    entries:
+      - type: cidr
+        value: "10.20.0.0/16"
+      - type: domain
+        value: "jira.example.com"
+      - type: ip
+        value: "10.20.1.5"
+        comment: "optional host"

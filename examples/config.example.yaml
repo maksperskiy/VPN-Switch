@@ -1,0 +1,63 @@
+version: 1
+uplinks:
+  - id: lan
+    name: Ethernet
+    kind: ethernet
+    # iface: eth0   # optional; auto en*/eth*
+    routing_table: 50
+    enabled: true
+    groups: []
+  - id: wifi
+    name: Wi-Fi
+    kind: wifi
+    routing_table: 51
+    enabled: true
+    groups: []
+vpns:
+  - id: plonq
+    name: PLONQ
+    source: networkmanager
+    enabled: true
+    nm_connection: "PLONQ vpn"
+    underlay: lan              # lan | wifi | auto — failover if iface down
+    routing_table: 100
+    groups:
+      - id: core
+        name: Core services
+        enabled: true
+        entries:
+          - type: cidr
+            value: "10.20.0.0/16"
+            comment: "example corp LAN"
+          - type: domain
+            value: "jira.example.com"
+  - id: ibs
+    name: IBS DMZ
+    source: cisco_anyconnect
+    enabled: true
+    anyconnect:
+      # Empty/omit script → built-in expect/printf driver.
+      # Password: ~/.config/vpn-switch/secrets/ibs (HOST/GROUP/USER/PASSWORD).
+      # Optional legacy script override:
+      # script: "/path/to/anyconnect-auto.sh"
+      vpn_bin: "/opt/cisco/anyconnect/bin/vpn"
+      host: "dmzconnect.ibs.ru"
+      group: "IBSDMZ"
+      user: "mstupakevich"
+    routing_table: 101
+    groups:
+      - id: dmz
+        name: DMZ
+        enabled: true
+        entries:
+          - type: ip
+            value: "192.168.10.5"
+            comment: "example host"
+settings:
+  domain_refresh_sec: 300
+  strip_vpn_default_route: true
+  apply_on_connect: true
+  conflict_policy: warn
+  table_id_range: [100, 199]
+  default_uplink: lan          # lan | wifi | auto (failover if preferred down)
+  uplink_table_range: [50, 79]

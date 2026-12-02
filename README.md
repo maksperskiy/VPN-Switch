@@ -1,0 +1,93 @@
+# VPN Switch
+
+Локальный менеджер корпоративных VPN: несколько туннелей параллельно, трафик по спискам IP/CIDR/доменов, CLI для AI-агентов, десктоп UI с системным треем.
+
+## Статус
+
+**Phase 1–4:** core, CLI, providers/routing, GUI+tray, `vpn-switch-priv` + pkexec.  
+**Deb:** каркас готов — `packaging/deb/` (сборка `./packaging/deb/build-deb.sh`).
+
+Спеки: [docs/spec/00-index.md](docs/spec/00-index.md)  
+Планы: [docs/superpowers/plans/](docs/superpowers/plans/)
+
+## Сборка
+
+```bash
+export CARGO_HOME="$PWD/.cargo" RUSTUP_HOME="$PWD/.rustup"
+export PATH="$CARGO_HOME/bin:$PATH"
+
+cargo test -p vpn_switch_core
+cargo build -p vpn-switch -p vpn-switch-gui -p vpn-switch-priv
+```
+
+## Privileged helper (Phase 4)
+
+`routes apply` / sanitizer вызывают `ip`. При `permission denied` core поднимает:
+
+```text
+pkexec vpn-switch-priv -- ip route replace …
+```
+
+Helper **повторно валидирует** argv по whitelist (только `ip route|rule` нужных форм). Не произвольный shell.
+
+Установка:
+
+```bash
+cargo build -p vpn-switch-priv --release
+./packaging/install-helper.sh
+export VPN_SWITCH_PRIV=/usr/local/libexec/vpn-switch-priv
+```
+
+Polkit: `packaging/polkit/org.vpn_switch.priv.policy` (по умолчанию `auth_admin_keep`).
+
+## Запуск
+
+```bash
+export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
+# опционально, если используете локальный toolchain репозитория:
+# export CARGO_HOME="$PWD/.cargo" RUSTUP_HOME="$PWD/.rustup" PATH="$CARGO_HOME/bin:$PATH"
+
+cargo run -p vpn-switch -- doctor --format json
+
+# GUI (иконка в трее). Конфиг по умолчанию: ~/.config/vpn-switch/config.yaml
+mkdir -p ~/.config/vpn-switch
+cp -n examples/config.example.yaml ~/.config/vpn-switch/config.yaml
+cargo run -p vpn-switch-gui
+# или готовый бинарник:
+# cargo build -p vpn-switch-gui
+# ./target/debug/vpn-switch-gui --config ~/.config/vpn-switch/config.yaml
+```
+
+**Трей:** закрытие окна (X) или «Скрыть в трей» только прячет GUI — процесс и иконка остаются. Полный выход: пункт **Выход** в меню трея или в ⋯ окна. ЛКМ по иконке снова открывает окно.
+
+**Добавить VPN:** кнопка «+ VPN» в списке (NetworkManager или AnyConnect).
+
+**AnyConnect без `.sh`:** в настройках/добавлении задайте host/group/user/password; connect идёт через встроенный `expect` (fallback `printf`) + `vpn -s`. Пароль пишется в `~/.config/vpn-switch/secrets/<id>` (`chmod 600`), не в yaml. Кнопка «Импорт ~/.config/anyconnect/credentials». Непустой `anyconnect.script` — по-прежнему внешний скрипт.
+
+**Настройки VPN:** кнопка «Настройки» на карточке VPN (в т.ч. underlay LAN/Wi‑Fi).
+
+**LAN / Wi‑Fi:** в конфиге `uplinks` + `settings.default_uplink`. В GUI — блок Uplink (Default / Apply uplink routes). При падении iface — автоfailover default и underlay. Трафик: фильтр Wi‑Fi, hops LAN vs Wi‑Fi. Apps→uplink — позже (fwmark).
+
+Конфиг: `~/.config/vpn-switch/config.yaml` ← `examples/config.example.yaml`.
+
+**Передача коллеге (.deb):**
+
+```bash
+sudo apt install build-essential pkg-config libgtk-3-dev \
+  libayatana-appindicator3-dev dpkg-dev fakeroot
+./packaging/deb/build-deb.sh
+sudo apt install ./dist/vpn-switch_0.1.0-1_amd64.deb
+```
+
+Подробности: [packaging/deb/README.md](packaging/deb/README.md).
+
+## Структура
+
+```text
+crates/vpn_switch_core    # Service, providers, routing, whitelist
+crates/vpn-switch         # CLI
+crates/vpn-switch-gui     # egui + tray
+crates/vpn-switch-priv    # pkexec whitelist helper
+packaging/polkit          # polkit (dev /usr/local)
+packaging/deb             # .deb stage + build-deb.sh
+```

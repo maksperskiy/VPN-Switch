@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vpn-switch.local/schemas/ipc-request.schema.json",
+  "title": "Reserved — MVP uses in-process Service API, not IPC",
+  "description": "Placeholder for a future daemon mode. GUI and CLI call vpn_switch_core in-process.",
+  "type": "object",
+  "required": ["method"],
+  "properties": {
+    "method": { "type": "string" },
+    "params": { "type": "object" },
+    "id": { "type": ["string", "integer", "null"] }
+  }
+}

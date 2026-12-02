@@ -1,0 +1,4 @@
+# One destination per line: CIDR, IP, or domain
+10.20.0.0/16
+10.20.1.5
+jira.example.com

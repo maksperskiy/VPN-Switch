@@ -1,0 +1,19 @@
+[package]
+name = "vpn_switch_core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Core library for VPN Switch: config, providers, routing plan, Service API"
+
+[dependencies]
+serde = { workspace = true }
+serde_yaml = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+ipnet = { workspace = true }
+regex = { workspace = true }
+tracing = { workspace = true }
+dns-lookup = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

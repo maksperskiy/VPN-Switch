@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vpn-switch.local/schemas/config.schema.json",
+  "title": "VPN Switch config",
+  "type": "object",
+  "required": ["version", "vpns"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "type": "integer", "const": 1 },
+    "vpns": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/vpn" }
+    },
+    "settings": { "$ref": "#/$defs/settings" }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]*$"
+    },
+    "vpn": {
+      "type": "object",
+      "required": ["id", "name", "source", "routing_table", "groups"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string", "minLength": 1 },
+        "source": {
+          "type": "string",
+          "enum": ["networkmanager", "cisco_anyconnect"]
+        },
+        "enabled": { "type": "boolean", "default": true },
+        "nm_connection": { "type": "string" },
+        "anyconnect": { "$ref": "#/$defs/anyconnect" },
+        "routing_table": { "type": "integer", "minimum": 1, "maximum": 252 },
+        "groups": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/group" }
+        }
+      }
+    },
+    "anyconnect": {
+      "type": "object",
+      "required": ["script"],
+      "additionalProperties": false,
+      "properties": {
+        "script": { "type": "string", "minLength": 1 },
+        "vpn_bin": { "type": "string" },
+        "host": { "type": "string" },
+        "group": { "type": "string" },
+        "user": { "type": "string" }
+      }
+    },
+    "group": {
+      "type": "object",
+      "required": ["id", "name", "entries"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string" },
+        "enabled": { "type": "boolean", "default": true },
+        "entries": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/entry" }
+        }
+      }
+    },
+    "entry": {
+      "type": "object",
+      "required": ["type", "value"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "type": "string", "enum": ["ip", "cidr", "domain"] },
+        "value": { "type": "string", "minLength": 1 },
+        "comment": { "type": "string" }
+      }
+    },
+    "settings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "domain_refresh_sec": { "type": "integer", "minimum": 30, "default": 300 },
+        "strip_vpn_default_route": { "type": "boolean", "default": true },
+        "apply_on_connect": { "type": "boolean", "default": true },
+        "conflict_policy": { "type": "string", "enum": ["warn", "block"], "default": "warn" },
+        "table_id_range": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "integer" },
+          "default": [100, 199]
+        }
+      }
+    }
+  }
+}
