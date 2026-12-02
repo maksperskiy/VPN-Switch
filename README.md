@@ -70,13 +70,11 @@ cargo run -p vpn-switch-gui
 
 Конфиг: `~/.config/vpn-switch/config.yaml` ← `examples/config.example.yaml`.
 
-**Передача коллеге (.deb):**
+**Передача коллеге (.deb):** собирай через Docker (иначе на старых ПК будет `GLIBC_2.xx not found`):
 
 ```bash
-sudo apt install build-essential pkg-config libgtk-3-dev \
-  libayatana-appindicator3-dev dpkg-dev fakeroot
-./packaging/deb/build-deb.sh
-sudo apt install ./dist/vpn-switch_0.2.0-1_amd64.deb
+./packaging/deb/build-deb.sh --docker   # Ubuntu 20.04 / glibc 2.31 → 20.04+
+sudo apt install ./dist/vpn-switch_0.2.1-1_amd64.deb
 ```
 
 Подробности: [packaging/deb/README.md](packaging/deb/README.md).

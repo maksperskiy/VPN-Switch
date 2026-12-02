@@ -1,9 +1,58 @@
 #!/usr/bin/env bash
 # Build vpn-switch_*.deb into dist/
+#
+# Default (native): links against the host glibc (e.g. Ubuntu 24.04 → GLIBC_2.39).
+# That package will NOT run on older desktops.
+#
+# Compatible build (recommended for sharing):
+#   ./packaging/deb/build-deb.sh --docker
+# Builds inside ubuntu:20.04 (glibc 2.31) → works on Ubuntu 20.04+ / Debian 11+.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 DEB_DIR="$ROOT/packaging/deb"
+USE_DOCKER=0
+INSIDE_DOCKER=0
+
+for arg in "$@"; do
+  case "$arg" in
+    --docker) USE_DOCKER=1 ;;
+    --inside-docker) INSIDE_DOCKER=1 ;;
+    -h|--help)
+      cat <<'EOF'
+Usage: packaging/deb/build-deb.sh [--docker]
+
+  (default)   Native cargo --release + dpkg-deb (host glibc).
+  --docker    Build inside Ubuntu 20.04 so the .deb runs on glibc ≥ 2.31.
+EOF
+      exit 0
+      ;;
+    *)
+      echo "unknown arg: $arg (try --help)" >&2
+      exit 1
+      ;;
+  esac
+done
+
+if [[ "$USE_DOCKER" -eq 1 ]]; then
+  need_docker() { command -v docker >/dev/null 2>&1 || { echo "missing: docker" >&2; exit 1; }; }
+  need_docker
+  IMAGE="${VPN_SWITCH_DEB_IMAGE:-vpn-switch-deb:ubuntu20.04}"
+  echo "==> docker build $IMAGE (Ubuntu 20.04 / glibc 2.31)"
+  docker build -t "$IMAGE" -f "$DEB_DIR/Dockerfile" "$DEB_DIR"
+  echo "==> docker run → packaging/deb/build-deb.sh --inside-docker"
+  # Separate target dir so host release builds (newer glibc) are not mixed in.
+  docker run --rm \
+    -v "$ROOT:/src" \
+    -w /src \
+    -e OUT_DIR=/src/dist \
+    -e CARGO_TARGET_DIR=/src/target-glibc231 \
+    -e VPN_SWITCH_DEB_MIN_GLIBC=2.31 \
+    "$IMAGE" \
+    ./packaging/deb/build-deb.sh --inside-docker
+  exit 0
+fi
+
 VERSION="$(grep -m1 '^version' "$ROOT/Cargo.toml" | sed -E 's/.*"([^"]+)".*/\1/')"
 ARCH="$(dpkg --print-architecture 2>/dev/null || echo amd64)"
 PKG_NAME="vpn-switch"
@@ -11,10 +60,12 @@ PKG_VER="${VERSION}-1"
 OUT_DIR="${OUT_DIR:-$ROOT/dist}"
 STAGE="$OUT_DIR/stage-${PKG_NAME}_${PKG_VER}_${ARCH}"
 DEB="$OUT_DIR/${PKG_NAME}_${PKG_VER}_${ARCH}.deb"
+TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
+MIN_GLIBC="${VPN_SWITCH_DEB_MIN_GLIBC:-}"
 
 export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
-# Prefer workspace-local toolchain if present.
-if [[ -d "$ROOT/.cargo/bin" ]]; then
+# Prefer workspace-local toolchain if present (skip inside docker image cargo).
+if [[ "$INSIDE_DOCKER" -eq 0 && -d "$ROOT/.cargo/bin" ]]; then
   export CARGO_HOME="${CARGO_HOME:-$ROOT/.cargo}"
   export PATH="$CARGO_HOME/bin:$PATH"
 fi
@@ -24,17 +75,32 @@ need cargo
 need dpkg-deb
 need fakeroot || true
 
+if [[ "$INSIDE_DOCKER" -eq 0 && -z "$MIN_GLIBC" ]]; then
+  HOST_GLIBC="$(ldd --version 2>/dev/null | head -1 | grep -oE '[0-9]+\.[0-9]+' | head -1 || true)"
+  echo "==> WARNING: native build on glibc ${HOST_GLIBC:-unknown}."
+  echo "    Shareable packages for older PCs: ./packaging/deb/build-deb.sh --docker"
+  MIN_GLIBC="${HOST_GLIBC:-2.31}"
+fi
+MIN_GLIBC="${MIN_GLIBC:-2.31}"
+
 echo "==> cargo build --release (vpn-switch, vpn-switch-gui, vpn-switch-priv)"
+echo "    CARGO_TARGET_DIR=$TARGET_DIR"
 (
   cd "$ROOT"
-  unset CARGO_TARGET_DIR
+  export CARGO_TARGET_DIR="$TARGET_DIR"
   cargo build --release -p vpn-switch -p vpn-switch-gui -p vpn-switch-priv
 )
 
-BIN_DIR="$ROOT/target/release"
+BIN_DIR="$TARGET_DIR/release"
 for b in vpn-switch vpn-switch-gui vpn-switch-priv; do
   [[ -x "$BIN_DIR/$b" ]] || { echo "missing binary: $BIN_DIR/$b" >&2; exit 1; }
 done
+
+if command -v objdump >/dev/null 2>&1; then
+  echo "==> glibc versions required by vpn-switch-gui:"
+  objdump -T "$BIN_DIR/vpn-switch-gui" 2>/dev/null \
+    | grep -oE 'GLIBC_[0-9.]+' | sort -uV | tail -15 || true
+fi
 
 echo "==> stage $STAGE"
 rm -rf "$STAGE"
@@ -90,7 +156,7 @@ Priority: optional
 Architecture: ${ARCH}
 Maintainer: VPN Switch <vpn-switch@local>
 Installed-Size: ${INSTALLED_SIZE}
-Depends: libc6, libgcc-s1, libstdc++6, libgtk-3-0 | libgtk-3-0t64, libayatana-appindicator3-1 | libayatana-appindicator3-1t64, libxdo3, policykit-1, iproute2
+Depends: libc6 (>= ${MIN_GLIBC}), libgcc-s1, libstdc++6, libgtk-3-0 | libgtk-3-0t64, libayatana-appindicator3-1 | libayatana-appindicator3-1t64, libxdo3, policykit-1, iproute2
 Recommends: expect, network-manager
 Homepage: https://vpn-switch.local
 Description: Corporate multi-VPN route manager (CLI + GUI)
@@ -113,6 +179,6 @@ fi
 echo "==> contents:"
 dpkg-deb -c "$DEB" | head -40
 echo "…"
-echo "OK: $DEB"
+echo "OK: $DEB (libc6 >= ${MIN_GLIBC})"
 echo "Install: sudo apt install ./$(basename "$DEB")"
 echo "First config: mkdir -p ~/.config/vpn-switch && cp -n /usr/share/doc/vpn-switch/examples/config.example.yaml ~/.config/vpn-switch/config.yaml"

@@ -4,6 +4,7 @@
 
 # Rust / Cargo
 /target/
+/target-glibc231/
 **/*.rs.bk
 *.pdb
 

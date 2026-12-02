@@ -1,3 +1,11 @@
+vpn-switch (0.2.1-1) unstable; urgency=medium
+
+  * Deb builds via Docker (Ubuntu 20.04 / glibc 2.31) for older desktops.
+  * Document GLIBC mismatch; Depends libc6 (>= build min).
+  * Neutral example config names (no personal/corp identifiers).
+
+ -- VPN Switch <vpn-switch@local>  Wed, 02 Dec 2026 17:00:00 +0300
+
 vpn-switch (0.2.0-1) unstable; urgency=medium
 
   * GUI keep_connected auto-reconnect (down→up with backoff; hung Connecting).
