@@ -8,13 +8,13 @@ sudo apt install build-essential pkg-config libgtk-3-dev \
   libayatana-appindicator3-dev dpkg-dev fakeroot
 
 ./packaging/deb/build-deb.sh
-# → dist/vpn-switch_0.1.0-1_<arch>.deb
+# → dist/vpn-switch_0.2.0-1_<arch>.deb
 ```
 
 ## Install
 
 ```bash
-sudo apt install ./dist/vpn-switch_0.1.0-1_amd64.deb
+sudo apt install ./dist/vpn-switch_0.2.0-1_amd64.deb
 mkdir -p ~/.config/vpn-switch
 cp -n /usr/share/doc/vpn-switch/examples/config.example.yaml \
   ~/.config/vpn-switch/config.yaml

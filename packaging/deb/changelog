@@ -1,3 +1,11 @@
+vpn-switch (0.2.0-1) unstable; urgency=medium
+
+  * GUI keep_connected auto-reconnect (down→up with backoff; hung Connecting).
+  * CLI: vpn add/set/secrets + English help; AGENTS.md agent playbook.
+  * Config: keep_connected and reconnect settings knobs.
+
+ -- VPN Switch <vpn-switch@local>  Wed, 02 Dec 2026 14:30:00 +0300
+
 vpn-switch (0.1.0-1) unstable; urgency=medium
 
   * Initial deb packaging scaffold: CLI, GUI, priv helper, polkit, desktop.

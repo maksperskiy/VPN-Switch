@@ -49,6 +49,7 @@ pub fn sync_discovered(config: &mut Config, discovered: &[DiscoveredVpn]) -> Vpn
             name: d.name.clone(),
             source: d.source,
             enabled: false,
+            keep_connected: false,
             nm_connection: None,
             anyconnect: None,
             underlay: Default::default(),

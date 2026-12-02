@@ -6,6 +6,7 @@ use vpn_switch_core::routing::ClientRoute;
 use vpn_switch_core::types::{VpnConnStatus, VpnView};
 
 use crate::dialogs::DialogState;
+use crate::reconnect::{ensure_state, VpnReconnectState};
 use crate::theme::{toggle_switch, DANGER, STATUS_OK};
 use crate::worker::BgCmd;
 
@@ -17,6 +18,8 @@ pub fn draw_detail(
     busy: bool,
     // Optimistic connect intent: vpn_id → want_connected while Up/Down runs.
     pending_conn: &mut HashMap<String, bool>,
+    reconnecting: bool,
+    reconnect: &mut HashMap<String, VpnReconnectState>,
     dialogs: &mut DialogState,
     cmd: &std::sync::mpsc::Sender<BgCmd>,
 ) {
@@ -94,7 +97,9 @@ pub fn draw_detail(
 
         if in_flight {
             ui.spinner();
-            ui.label(RichText::new(if connecting {
+            ui.label(RichText::new(if reconnecting {
+                "переподключение..."
+            } else if connecting {
                 "подключение... (тумблер - отмена)"
             } else {
                 "отключение..."
@@ -108,6 +113,13 @@ pub fn draw_detail(
 
         if toggle_switch(ui, &mut on, toggle_enabled) {
             pending_conn.insert(v.id.clone(), on);
+            let st = ensure_state(reconnect, &v.id);
+            st.want_connected = on;
+            if !on {
+                st.disconnect_streak = 0;
+                st.fail_count = 0;
+                st.in_flight = false;
+            }
             if on {
                 let _ = cmd.send(BgCmd::VpnUp(v.id.clone()));
             } else {

@@ -10,6 +10,7 @@ fn sample_vpn() -> Vpn {
         name: "PLONQ".into(),
         source: Source::NetworkManager,
         enabled: true,
+        keep_connected: false,
         nm_connection: Some("PLONQ vpn".into()),
         anyconnect: None,
         underlay: Default::default(),

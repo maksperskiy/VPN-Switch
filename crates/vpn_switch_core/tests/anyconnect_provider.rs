@@ -13,6 +13,7 @@ fn sample_vpn() -> Vpn {
         name: "IBS".into(),
         source: Source::CiscoAnyconnect,
         enabled: true,
+        keep_connected: false,
         nm_connection: None,
         anyconnect: Some(AnyconnectOpts {
             script: "/tmp/anyconnect-auto.sh".into(),

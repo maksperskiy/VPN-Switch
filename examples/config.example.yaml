@@ -35,6 +35,7 @@ vpns:
     name: Remote Access
     source: cisco_anyconnect
     enabled: true
+    # keep_connected: true   # GUI auto-reconnect while app/tray is running
     anyconnect:
       # Empty/omit script → built-in expect/printf driver.
       # Password: ~/.config/vpn-switch/secrets/remote (HOST/GROUP/USER/PASSWORD).
@@ -61,3 +62,6 @@ settings:
   table_id_range: [100, 199]
   default_uplink: lan          # lan | wifi | auto (failover if preferred down)
   uplink_table_range: [50, 79]
+  # reconnect_confirm_polls: 3
+  # reconnect_backoff_start_sec: 5
+  # reconnect_backoff_cap_sec: 300

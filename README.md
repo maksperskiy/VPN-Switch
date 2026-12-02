@@ -76,10 +76,12 @@ cargo run -p vpn-switch-gui
 sudo apt install build-essential pkg-config libgtk-3-dev \
   libayatana-appindicator3-dev dpkg-dev fakeroot
 ./packaging/deb/build-deb.sh
-sudo apt install ./dist/vpn-switch_0.1.0-1_amd64.deb
+sudo apt install ./dist/vpn-switch_0.2.0-1_amd64.deb
 ```
 
 Подробности: [packaging/deb/README.md](packaging/deb/README.md).
+
+Агентам / автоматизации: [AGENTS.md](AGENTS.md) (CLI playbook, English).
 
 ## Структура
 
@@ -90,4 +92,5 @@ crates/vpn-switch-gui     # egui + tray
 crates/vpn-switch-priv    # pkexec whitelist helper
 packaging/polkit          # polkit (dev /usr/local)
 packaging/deb             # .deb stage + build-deb.sh
+AGENTS.md                 # agent CLI playbook
 ```

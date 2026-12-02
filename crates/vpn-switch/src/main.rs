@@ -1,4 +1,5 @@
 mod output;
+mod vpn_ops;
 
 use std::path::PathBuf;
 
@@ -10,7 +11,14 @@ use vpn_switch_core::types::SyncSource;
 use vpn_switch_core::Service;
 
 #[derive(Debug, Parser)]
-#[command(name = "vpn-switch", about = "Local multi-VPN manager", version)]
+#[command(
+    name = "vpn-switch",
+    about = "Local multi-VPN manager",
+    long_about = "Local multi-VPN manager (NetworkManager + Cisco AnyConnect) with selective routing.\n\n\
+For AI/agent playbooks (add VPN, secrets, routes), see AGENTS.md in the repository root.\n\
+Prefer --format json for machine-readable output.",
+    version
+)]
 struct Cli {
     /// Override config path (default: ~/.config/vpn-switch/config.yaml)
     #[arg(long, global = true)]
@@ -72,27 +80,34 @@ impl FormatArg {
 
 #[derive(Debug, Subcommand)]
 enum Commands {
+    /// Manage VPN profiles (list, connect, add, set, secrets)
     Vpn {
         #[command(subcommand)]
         action: VpnCmd,
     },
+    /// Manage route groups under a VPN
     Group {
         #[command(subcommand)]
         action: GroupCmd,
     },
+    /// Manage ip/cidr/domain entries in a group
     Entry {
         #[command(subcommand)]
         action: EntryCmd,
     },
+    /// Preview / apply / clear selective policy routes
     Routes {
         #[command(subcommand)]
         action: RoutesCmd,
     },
+    /// Run environment and privilege diagnostics
     Doctor,
+    /// Show or validate config path
     Config {
         #[command(subcommand)]
         action: ConfigCmd,
     },
+    /// Export config or a VPN/group subset
     Export {
         #[arg(short = 'o', long)]
         output: Option<PathBuf>,
@@ -101,6 +116,7 @@ enum Commands {
         #[arg(long)]
         group: Option<String>,
     },
+    /// Import YAML/text into config
     Import {
         #[arg(short = 'i', long)]
         input: PathBuf,
@@ -117,21 +133,113 @@ enum Commands {
         #[arg(long)]
         allow_script_change: bool,
     },
+    /// Launch vpn-switch-gui
     Gui,
 }
 
 #[derive(Debug, Subcommand)]
 enum VpnCmd {
+    /// List configured VPNs and live status
     List,
+    /// Show connection status (optionally watch)
     Status {
-        #[arg(long)]
+        #[arg(long, help = "Poll status every 2s")]
         watch: bool,
     },
+    /// Connect a VPN by id
     Up { id: String },
+    /// Disconnect a VPN by id
     Down { id: String },
+    /// Discover system VPNs and add disabled drafts to config
     Sync {
         #[arg(long, value_enum, default_value_t = SyncSourceArg::All)]
         source: SyncSourceArg,
+    },
+    /// Add a VPN profile to config.yaml
+    Add {
+        #[arg(long)]
+        id: String,
+        #[arg(long)]
+        name: String,
+        #[arg(long, value_parser = vpn_ops::parse_source, help = "networkmanager|cisco_anyconnect")]
+        source: vpn_switch_core::config::Source,
+        #[arg(long, help = "NetworkManager connection name")]
+        nm_connection: Option<String>,
+        #[arg(long)]
+        host: Option<String>,
+        #[arg(long)]
+        group: Option<String>,
+        #[arg(long)]
+        user: Option<String>,
+        #[arg(long)]
+        vpn_bin: Option<String>,
+        #[arg(long, help = "Optional external AnyConnect script; empty = built-in")]
+        script: Option<String>,
+        #[arg(long, help = "Write password to secrets/<id>, never YAML")]
+        password: Option<String>,
+        #[arg(long, default_value_t = false, help = "GUI auto-reconnect seed flag")]
+        keep_connected: bool,
+        #[arg(long, default_value_t = false, help = "Set enabled=false in config")]
+        disabled: bool,
+        #[arg(long, help = "routing_table id; default = next free")]
+        table: Option<u32>,
+    },
+    /// Update VPN meta fields (omit a flag to leave unchanged)
+    Set {
+        id: String,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long, value_parser = vpn_ops::parse_bool_flag)]
+        enabled: Option<bool>,
+        #[arg(long, value_parser = vpn_ops::parse_bool_flag, help = "GUI keep-alive flag")]
+        keep_connected: Option<bool>,
+        #[arg(long, value_parser = vpn_ops::parse_underlay, help = "auto|lan|wifi")]
+        underlay: Option<vpn_switch_core::config::UnderlayPref>,
+        #[arg(long)]
+        routing_table: Option<u32>,
+        #[arg(long)]
+        nm_connection: Option<String>,
+        #[arg(long)]
+        host: Option<String>,
+        #[arg(long)]
+        group: Option<String>,
+        #[arg(long)]
+        user: Option<String>,
+        #[arg(long)]
+        vpn_bin: Option<String>,
+        #[arg(long)]
+        script: Option<String>,
+        #[arg(long, default_value_t = false)]
+        allow_script_change: bool,
+        #[arg(long, help = "Update secrets password (non-empty)")]
+        password: Option<String>,
+    },
+    /// Manage AnyConnect secrets file (not YAML)
+    Secrets {
+        #[command(subcommand)]
+        action: VpnSecretsCmd,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum VpnSecretsCmd {
+    /// Create/update secrets/<id> (merges with existing)
+    Set {
+        id: String,
+        #[arg(long)]
+        host: Option<String>,
+        #[arg(long)]
+        group: Option<String>,
+        #[arg(long)]
+        user: Option<String>,
+        #[arg(long)]
+        password: Option<String>,
+    },
+    /// Import ~/.config/anyconnect/credentials into secrets/<id>
+    ImportLegacy {
+        id: String,
+        #[arg(long, help = "Override legacy credentials path")]
+        from: Option<PathBuf>,
     },
 }
 
@@ -154,25 +262,31 @@ impl From<SyncSourceArg> for SyncSource {
 
 #[derive(Debug, Subcommand)]
 enum GroupCmd {
+    /// List groups for a VPN
     List { vpn_id: String },
+    /// Add an empty group
     Add {
         vpn_id: String,
         group_id: String,
         #[arg(long)]
         name: Option<String>,
     },
+    /// Remove a group
     Rm {
         vpn_id: String,
         group_id: String,
     },
+    /// Enable a group in routing plans
     Enable {
         vpn_id: String,
         group_id: String,
     },
+    /// Disable a group in routing plans
     Disable {
         vpn_id: String,
         group_id: String,
     },
+    /// Rename a group display name
     Rename {
         vpn_id: String,
         group_id: String,
@@ -183,11 +297,13 @@ enum GroupCmd {
 
 #[derive(Debug, Subcommand)]
 enum EntryCmd {
+    /// List entries (optionally filter by group)
     List {
         vpn_id: String,
         #[arg(long)]
         group: Option<String>,
     },
+    /// Add exactly one of --ip / --cidr / --domain
     Add {
         vpn_id: String,
         #[arg(long)]
@@ -201,6 +317,7 @@ enum EntryCmd {
         #[arg(long)]
         comment: Option<String>,
     },
+    /// Remove exactly one of --ip / --cidr / --domain
     Rm {
         vpn_id: String,
         #[arg(long)]
@@ -216,22 +333,27 @@ enum EntryCmd {
 
 #[derive(Debug, Subcommand)]
 enum RoutesCmd {
+    /// Show planned route commands without applying
     Preview {
         #[arg(long)]
         vpn: Option<String>,
     },
+    /// Apply selective policy routes (honors --dry-run)
     Apply {
         #[arg(long)]
         vpn: Option<String>,
     },
+    /// Show live policy routes
     Show {
         #[arg(long)]
         vpn: Option<String>,
     },
+    /// Re-resolve domains and re-apply routes
     Refresh {
         #[arg(long)]
         vpn: Option<String>,
     },
+    /// Clear policy routes for a VPN (or all)
     Clear {
         #[arg(long)]
         vpn: Option<String>,
@@ -240,7 +362,9 @@ enum RoutesCmd {
 
 #[derive(Debug, Subcommand)]
 enum ConfigCmd {
+    /// Print config file path
     Path,
+    /// Validate config.yaml
     Validate,
 }
 
@@ -380,6 +504,116 @@ fn dispatch(
                 let report = service.vpn_sync((*source).into())?;
                 Ok(Output::Json(serde_json::to_value(report).unwrap()))
             }
+            VpnCmd::Add {
+                id,
+                name,
+                source,
+                nm_connection,
+                host,
+                group,
+                user,
+                vpn_bin,
+                script,
+                password,
+                keep_connected,
+                disabled,
+                table,
+            } => {
+                vpn_ops::add_vpn(
+                    service,
+                    id.clone(),
+                    name.clone(),
+                    *source,
+                    nm_connection.clone(),
+                    host.clone(),
+                    group.clone(),
+                    user.clone(),
+                    vpn_bin.clone(),
+                    script.clone(),
+                    password.clone(),
+                    *keep_connected,
+                    !*disabled,
+                    *table,
+                )?;
+                if cli.format.output() == OutputFormat::Json {
+                    Ok(Output::Json(serde_json::json!({ "ok": true, "id": id })))
+                } else {
+                    Ok(Output::Text(format!("added vpn {id}")))
+                }
+            }
+            VpnCmd::Set {
+                id,
+                name,
+                enabled,
+                keep_connected,
+                underlay,
+                routing_table,
+                nm_connection,
+                host,
+                group,
+                user,
+                vpn_bin,
+                script,
+                allow_script_change,
+                password,
+            } => {
+                vpn_ops::set_vpn(
+                    service,
+                    id,
+                    name.clone(),
+                    *enabled,
+                    *keep_connected,
+                    *underlay,
+                    *routing_table,
+                    nm_connection.clone(),
+                    host.clone(),
+                    group.clone(),
+                    user.clone(),
+                    vpn_bin.clone(),
+                    script.clone(),
+                    *allow_script_change,
+                    password.clone(),
+                )?;
+                if cli.format.output() == OutputFormat::Json {
+                    Ok(Output::Json(serde_json::json!({ "ok": true, "id": id })))
+                } else {
+                    Ok(Output::Text(format!("updated vpn {id}")))
+                }
+            }
+            VpnCmd::Secrets { action } => match action {
+                VpnSecretsCmd::Set {
+                    id,
+                    host,
+                    group,
+                    user,
+                    password,
+                } => {
+                    vpn_ops::secrets_set(
+                        service,
+                        id,
+                        host.clone(),
+                        group.clone(),
+                        user.clone(),
+                        password.clone(),
+                    )?;
+                    if cli.format.output() == OutputFormat::Json {
+                        Ok(Output::Json(serde_json::json!({ "ok": true, "id": id })))
+                    } else {
+                        Ok(Output::Text(format!("secrets updated for {id}")))
+                    }
+                }
+                VpnSecretsCmd::ImportLegacy { id, from } => {
+                    let secrets = vpn_ops::secrets_import_legacy(service, id, from.clone())?;
+                    Ok(Output::Json(serde_json::json!({
+                        "ok": true,
+                        "id": id,
+                        "host": secrets.host,
+                        "group": secrets.group,
+                        "user": secrets.user,
+                        "password_set": secrets.password.as_ref().map(|p| !p.is_empty()).unwrap_or(false),
+                    })))
+                }
+            },
         },
         Commands::Group { action } => match action {
             GroupCmd::List { vpn_id } => {

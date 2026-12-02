@@ -18,6 +18,7 @@ pub struct VpnView {
     pub name: String,
     pub source: Source,
     pub enabled: bool,
+    pub keep_connected: bool,
     pub status: VpnConnStatus,
     pub iface: Option<String>,
     pub routing_table: u32,
@@ -36,6 +37,7 @@ pub struct VpnView {
 pub struct VpnMetaUpdate {
     pub name: String,
     pub enabled: bool,
+    pub keep_connected: bool,
     pub routing_table: u32,
     pub nm_connection: Option<String>,
     pub anyconnect: Option<AnyconnectOpts>,
@@ -64,6 +66,7 @@ pub struct VpnAddRequest {
     pub name: String,
     pub source: Source,
     pub enabled: bool,
+    pub keep_connected: bool,
     /// If None, allocate next free table in `settings.table_id_range`.
     pub routing_table: Option<u32>,
     pub nm_connection: Option<String>,

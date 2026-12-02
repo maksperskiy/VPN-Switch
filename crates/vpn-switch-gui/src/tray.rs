@@ -149,9 +149,15 @@ fn apply_vpn_update(st: &mut TrayGtkState, vpns: &[VpnView]) {
         .filter(|v| v.status == VpnConnStatus::Connected)
         .count();
     let has_err = vpns.iter().any(|v| v.status == VpnConnStatus::Error);
-    let _ = st
-        .tray
-        .set_tooltip(Some(format!("VPN Switch: {connected} connected")));
+    let reconnecting = vpns
+        .iter()
+        .any(|v| v.status == VpnConnStatus::Connecting);
+    let tip = if reconnecting {
+        format!("VPN Switch: {connected} connected · reconnecting…")
+    } else {
+        format!("VPN Switch: {connected} connected")
+    };
+    let _ = st.tray.set_tooltip(Some(tip));
     if let Ok(icon) = load_tray_icon(connected as u8, has_err) {
         let _ = st.tray.set_icon(Some(icon));
     }

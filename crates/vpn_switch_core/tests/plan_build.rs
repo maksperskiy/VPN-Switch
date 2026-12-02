@@ -12,6 +12,7 @@ fn vpn(id: &str, table: u32, entries: Vec<Entry>) -> Vpn {
         name: id.to_uppercase(),
         source: Source::NetworkManager,
         enabled: true,
+        keep_connected: false,
         nm_connection: Some(id.into()),
         anyconnect: None,
         underlay: Default::default(),

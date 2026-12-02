@@ -106,6 +106,20 @@ impl Service {
             .unwrap_or(300)
     }
 
+    /// `(confirm_polls, backoff_start_sec, backoff_cap_sec)` for GUI auto-reconnect.
+    pub fn reconnect_settings(&self) -> (u32, u32, u32) {
+        self.lock()
+            .map(|g| {
+                let s = &g.config.settings;
+                (
+                    s.reconnect_confirm_polls.max(1),
+                    s.reconnect_backoff_start_sec.max(1),
+                    s.reconnect_backoff_cap_sec.max(1),
+                )
+            })
+            .unwrap_or((3, 5, 300))
+    }
+
     pub fn validate_config(&self) -> VpnSwitchResult<()> {
         let guard = self.lock()?;
         validate_config(&guard.config)
@@ -144,6 +158,7 @@ impl Service {
                 name: v.name.clone(),
                 source: v.source,
                 enabled: v.enabled,
+                keep_connected: v.keep_connected,
                 status,
                 iface,
                 routing_table: v.routing_table,
@@ -288,6 +303,7 @@ impl Service {
             return Err(VpnSwitchError::validation("vpn name must be non-empty").with_vpn(id));
         }
         vpn.enabled = update.enabled;
+        vpn.keep_connected = update.keep_connected;
         vpn.routing_table = update.routing_table;
         vpn.underlay = update.underlay;
         match vpn.source {
@@ -363,6 +379,7 @@ impl Service {
             name,
             source: req.source,
             enabled: req.enabled,
+            keep_connected: req.keep_connected,
             nm_connection: None,
             anyconnect: None,
             underlay: Default::default(),

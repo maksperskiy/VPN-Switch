@@ -20,6 +20,9 @@ pub struct Vpn {
     pub source: Source,
     #[serde(default = "default_true")]
     pub enabled: bool,
+    /// GUI keep-alive: seed session want-connected on startup / auto-reconnect.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub keep_connected: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nm_connection: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -147,6 +150,13 @@ pub struct Settings {
     pub default_uplink: String,
     #[serde(default = "default_uplink_table_range")]
     pub uplink_table_range: [u32; 2],
+    /// Consecutive Disconnected/Error polls before auto-reconnect (GUI).
+    #[serde(default = "default_reconnect_confirm_polls")]
+    pub reconnect_confirm_polls: u32,
+    #[serde(default = "default_reconnect_backoff_start")]
+    pub reconnect_backoff_start_sec: u32,
+    #[serde(default = "default_reconnect_backoff_cap")]
+    pub reconnect_backoff_cap_sec: u32,
 }
 
 impl Default for Settings {
@@ -159,6 +169,9 @@ impl Default for Settings {
             table_id_range: default_table_range(),
             default_uplink: default_uplink_setting(),
             uplink_table_range: default_uplink_table_range(),
+            reconnect_confirm_polls: default_reconnect_confirm_polls(),
+            reconnect_backoff_start_sec: default_reconnect_backoff_start(),
+            reconnect_backoff_cap_sec: default_reconnect_backoff_cap(),
         }
     }
 }
@@ -175,7 +188,23 @@ fn default_true() -> bool {
     true
 }
 
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
 fn default_domain_refresh() -> u32 {
+    300
+}
+
+fn default_reconnect_confirm_polls() -> u32 {
+    3
+}
+
+fn default_reconnect_backoff_start() -> u32 {
+    5
+}
+
+fn default_reconnect_backoff_cap() -> u32 {
     300
 }
 

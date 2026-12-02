@@ -17,6 +17,11 @@ use crate::dialogs::{
     doctor_window, preview_window, traffic_route_window, vpn_add_window, vpn_settings_window,
     DialogState,
 };
+use crate::notify_desktop;
+use crate::reconnect::{
+    ensure_state, on_reconnect_finished, on_status, ReconnectAction, ReconnectSettings,
+    VpnReconnectState,
+};
 use crate::theme::apply_system_visuals;
 use crate::tray::{TrayAction, TrayController};
 use crate::ui_detail::draw_detail;
@@ -63,11 +68,15 @@ pub struct VpnSwitchApp {
     traffic_ui: TrafficUiState,
     /// Cached groups per vpn id (for Traffic DnD confirm).
     groups_by_vpn: HashMap<String, Vec<Group>>,
+    reconnect: HashMap<String, VpnReconnectState>,
+    reconnect_settings: ReconnectSettings,
 }
 
 impl VpnSwitchApp {
     pub fn new(service: Arc<Service>, _cc: &eframe::CreationContext<'_>) -> Self {
         let domain_refresh_sec = service.domain_refresh_sec().max(30);
+        let reconnect_settings =
+            ReconnectSettings::from_service_tuple(service.reconnect_settings());
         let worker = spawn_worker(Arc::clone(&service));
         let _ = worker.cmd_tx.send(BgCmd::Refresh);
         let _ = worker.cmd_tx.send(BgCmd::Doctor);
@@ -111,6 +120,72 @@ impl VpnSwitchApp {
             last_traffic_sample: Instant::now() - Duration::from_secs(10),
             traffic_ui: TrafficUiState::default(),
             groups_by_vpn: HashMap::new(),
+            reconnect: HashMap::new(),
+            reconnect_settings,
+        }
+    }
+
+    fn set_want_connected(&mut self, id: &str, want: bool) {
+        let st = ensure_state(&mut self.reconnect, id);
+        st.want_connected = want;
+        if !want {
+            st.disconnect_streak = 0;
+            st.fail_count = 0;
+            st.in_flight = false;
+            st.next_attempt_at = Instant::now();
+        }
+    }
+
+    fn evaluate_reconnect(&mut self, vpns: &[VpnView]) {
+        let now = Instant::now();
+        let settings = self.reconnect_settings;
+        let busy = self.busy;
+        let mut to_start: Vec<String> = Vec::new();
+
+        for v in vpns {
+            let st = ensure_state(&mut self.reconnect, &v.id);
+            if v.keep_connected {
+                if !st.seeded_from_config {
+                    st.want_connected = true;
+                    st.seeded_from_config = true;
+                }
+            } else if st.seeded_from_config {
+                // Persist turned off → stop keep-alive intent (session Up alone
+                // never sets seeded_from_config).
+                st.seeded_from_config = false;
+                st.want_connected = false;
+                st.disconnect_streak = 0;
+                st.fail_count = 0;
+                st.in_flight = false;
+            } else {
+                st.seeded_from_config = false;
+            }
+
+            let had_pending = self.pending_conn.contains_key(&v.id);
+            let action = on_status(st, v.status, &settings, now);
+            if action == ReconnectAction::StartReconnect {
+                // Spec: wait while connect_lock / manual Up-Down is busy.
+                if busy || had_pending {
+                    st.in_flight = false;
+                } else {
+                    to_start.push(v.id.clone());
+                }
+            }
+        }
+
+        for id in to_start {
+            self.pending_conn.insert(id.clone(), true);
+            let name = vpns
+                .iter()
+                .find(|v| v.id == id)
+                .map(|v| v.name.as_str())
+                .unwrap_or(id.as_str());
+            self.push_log(format!("auto-reconnect: {name} ({id})"));
+            notify_desktop::notify(
+                "VPN Switch",
+                &format!("Переподключение: {name}"),
+            );
+            let _ = self.cmd().send(BgCmd::VpnReconnect(id));
         }
     }
 
@@ -204,7 +279,35 @@ impl VpnSwitchApp {
                     if let Some(tray) = &mut self.tray {
                         tray.update_from_vpns(&v);
                     }
+                    self.evaluate_reconnect(&v);
                     self.vpns = v;
+                }
+                UiEvent::ReconnectFinished { id, ok, message } => {
+                    self.pending_conn.remove(&id);
+                    let delay = {
+                        let settings = self.reconnect_settings;
+                        let st = ensure_state(&mut self.reconnect, &id);
+                        on_reconnect_finished(st, ok, &settings, Instant::now())
+                    };
+                    let name = self
+                        .vpns
+                        .iter()
+                        .find(|v| v.id == id)
+                        .map(|v| v.name.clone())
+                        .unwrap_or_else(|| id.clone());
+                    if ok {
+                        notify_desktop::notify(
+                            "VPN Switch",
+                            &format!("Подключено: {name}"),
+                        );
+                    } else {
+                        notify_desktop::notify(
+                            "VPN Switch",
+                            &format!(
+                                "Не удалось переподключить {name}. Повтор через {delay}с. {message}"
+                            ),
+                        );
+                    }
                 }
                 UiEvent::Uplinks(u) => {
                     self.uplinks = u;
@@ -326,9 +429,13 @@ impl VpnSwitchApp {
                     });
                 }
                 TrayAction::VpnUp(id) => {
+                    self.set_want_connected(&id, true);
+                    self.pending_conn.insert(id.clone(), true);
                     let _ = self.cmd().send(BgCmd::VpnUp(id));
                 }
                 TrayAction::VpnDown(id) => {
+                    self.set_want_connected(&id, false);
+                    self.pending_conn.insert(id.clone(), false);
                     let _ = self.cmd().send(BgCmd::VpnDown(id));
                 }
             }
@@ -489,6 +596,14 @@ impl eframe::App for VpnSwitchApp {
                         .vpns
                         .iter()
                         .find(|v| Some(v.id.as_str()) == self.selected.as_deref());
+                    let reconnecting = selected_view
+                        .map(|v| {
+                            self.reconnect
+                                .get(&v.id)
+                                .map(|s| s.in_flight && s.want_connected)
+                                .unwrap_or(false)
+                        })
+                        .unwrap_or(false);
                     draw_detail(
                         ui,
                         selected_view,
@@ -496,6 +611,8 @@ impl eframe::App for VpnSwitchApp {
                         &self.client_routes,
                         busy,
                         &mut self.pending_conn,
+                        reconnecting,
+                        &mut self.reconnect,
                         &mut self.dialogs,
                         &cmd,
                     );

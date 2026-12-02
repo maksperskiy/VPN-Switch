@@ -118,6 +118,37 @@ vpns:
     assert!(cfg.settings.strip_vpn_default_route);
     assert!(cfg.settings.apply_on_connect);
     assert_eq!(cfg.settings.domain_refresh_sec, 300);
+    assert!(!cfg.vpns[0].keep_connected);
+    assert_eq!(cfg.settings.reconnect_confirm_polls, 3);
+    assert_eq!(cfg.settings.reconnect_backoff_start_sec, 5);
+    assert_eq!(cfg.settings.reconnect_backoff_cap_sec, 300);
+}
+
+#[test]
+fn parses_keep_connected() {
+    let yaml = r#"
+version: 1
+vpns:
+  - id: ibs
+    name: IBS
+    source: cisco_anyconnect
+    keep_connected: true
+    anyconnect:
+      host: dmz.example
+      user: u
+      vpn_bin: /opt/cisco/anyconnect/bin/vpn
+    routing_table: 101
+    groups: []
+settings:
+  reconnect_confirm_polls: 2
+  reconnect_backoff_start_sec: 10
+  reconnect_backoff_cap_sec: 120
+"#;
+    let cfg = parse_config_str(yaml).expect("parse");
+    assert!(cfg.vpns[0].keep_connected);
+    assert_eq!(cfg.settings.reconnect_confirm_polls, 2);
+    assert_eq!(cfg.settings.reconnect_backoff_start_sec, 10);
+    assert_eq!(cfg.settings.reconnect_backoff_cap_sec, 120);
 }
 
 #[test]

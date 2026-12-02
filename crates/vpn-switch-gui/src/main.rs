@@ -1,5 +1,7 @@
 mod app;
 mod dialogs;
+mod notify_desktop;
+mod reconnect;
 mod theme;
 mod tray;
 mod ui_detail;

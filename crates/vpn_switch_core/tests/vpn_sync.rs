@@ -52,6 +52,7 @@ fn sync_errors_when_table_range_exhausted() {
             name: "Taken".into(),
             source: Source::NetworkManager,
             enabled: false,
+            keep_connected: false,
             nm_connection: Some("Taken".into()),
             anyconnect: None,
             underlay: Default::default(),

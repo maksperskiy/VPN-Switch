@@ -71,6 +71,9 @@ install -m 0644 "$ROOT/examples/config.example.yaml" \
 if [[ -f "$ROOT/README.md" ]]; then
   install -m 0644 "$ROOT/README.md" "$STAGE/usr/share/doc/${PKG_NAME}/README.md"
 fi
+if [[ -f "$ROOT/AGENTS.md" ]]; then
+  install -m 0644 "$ROOT/AGENTS.md" "$STAGE/usr/share/doc/${PKG_NAME}/AGENTS.md"
+fi
 printf 'Copyright (c) VPN Switch contributors\nLicense: MIT\n' \
   > "$STAGE/usr/share/doc/${PKG_NAME}/copyright"
 gzip -9n -c "$DEB_DIR/changelog" \

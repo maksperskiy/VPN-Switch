@@ -44,6 +44,7 @@ pub struct VpnSettingsForm {
     pub source: Option<Source>,
     pub name: String,
     pub enabled: bool,
+    pub keep_connected: bool,
     pub routing_table: String,
     pub nm_connection: String,
     pub ac_script: String,
@@ -65,6 +66,7 @@ impl VpnSettingsForm {
             source: Some(v.source),
             name: v.name.clone(),
             enabled: v.enabled,
+            keep_connected: v.keep_connected,
             routing_table: v.routing_table.to_string(),
             nm_connection: v.nm_connection.clone().unwrap_or_default(),
             ac_script: ac.map(|a| a.script.clone()).unwrap_or_default(),
@@ -500,6 +502,17 @@ pub fn vpn_settings_window(ctx: &Context, state: &mut DialogState) -> Option<Vpn
                 ui.text_edit_singleline(&mut form.name);
             });
             ui.checkbox(&mut form.enabled, "enabled в конфиге");
+            ui.checkbox(
+                &mut form.keep_connected,
+                "Держать подключённым (auto-reconnect)",
+            );
+            ui.label(
+                RichText::new(
+                    "После обрыва GUI сделает down→up с backoff, пока приложение запущено.",
+                )
+                .small()
+                .weak(),
+            );
             ui.horizontal(|ui| {
                 ui.label("routing_table");
                 ui.add(
@@ -568,6 +581,7 @@ pub fn vpn_settings_window(ctx: &Context, state: &mut DialogState) -> Option<Vpn
                         Some(Source::NetworkManager) => VpnMetaUpdate {
                             name: form.name.clone(),
                             enabled: form.enabled,
+                            keep_connected: form.keep_connected,
                             routing_table: table,
                             nm_connection: Some(form.nm_connection.clone()),
                             anyconnect: None,
@@ -577,6 +591,7 @@ pub fn vpn_settings_window(ctx: &Context, state: &mut DialogState) -> Option<Vpn
                         Some(Source::CiscoAnyconnect) => VpnMetaUpdate {
                             name: form.name.clone(),
                             enabled: form.enabled,
+                            keep_connected: form.keep_connected,
                             routing_table: table,
                             nm_connection: None,
                             anyconnect: Some(AnyconnectOpts {
@@ -690,6 +705,7 @@ pub fn vpn_add_window(ctx: &Context, state: &mut DialogState) -> Option<VpnAddSa
                             name,
                             source: form.source,
                             enabled: form.enabled,
+                            keep_connected: false,
                             routing_table: table,
                             nm_connection: Some(form.nm_connection.clone()),
                             anyconnect: None,
@@ -699,6 +715,7 @@ pub fn vpn_add_window(ctx: &Context, state: &mut DialogState) -> Option<VpnAddSa
                             name,
                             source: form.source,
                             enabled: form.enabled,
+                            keep_connected: false,
                             routing_table: table,
                             nm_connection: None,
                             anyconnect: Some(AnyconnectOpts {

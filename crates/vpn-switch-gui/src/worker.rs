@@ -19,6 +19,8 @@ pub enum BgCmd {
     Doctor,
     VpnUp(String),
     VpnDown(String),
+    /// Full reconnect cycle: down (best-effort) then up.
+    VpnReconnect(String),
     Sync,
     RoutesApply { vpn: Option<String>, dry_run: bool },
     RoutesClear { vpn: Option<String> },
@@ -102,6 +104,12 @@ pub enum UiEvent {
         vpn: String,
         routes: Vec<ClientRoute>,
     },
+    /// Result of auto-reconnect attempt.
+    ReconnectFinished {
+        id: String,
+        ok: bool,
+        message: String,
+    },
 }
 
 pub struct WorkerHandle {
@@ -153,7 +161,10 @@ pub fn spawn_worker(service: Arc<Service>) -> WorkerHandle {
 }
 
 fn runs_detached(cmd: &BgCmd) -> bool {
-    matches!(cmd, BgCmd::VpnUp(_) | BgCmd::VpnDown(_))
+    matches!(
+        cmd,
+        BgCmd::VpnUp(_) | BgCmd::VpnDown(_) | BgCmd::VpnReconnect(_)
+    )
 }
 
 /// Route mutations must not overlap VpnUp/VpnDown (shared ip rule/table state).
@@ -243,6 +254,50 @@ fn handle_cmd(service: &Service, cmd: BgCmd, ui_tx: &Sender<UiEvent>) {
             }
             Err(e) => send_err(ui_tx, e.message, e.hint),
         },
+        BgCmd::VpnReconnect(id) => {
+            let _ = ui_tx.send(UiEvent::Log(format!("auto-reconnect {id}: down…")));
+            if let Err(e) = service.vpn_down(&id) {
+                let _ = ui_tx.send(UiEvent::Log(format!(
+                    "auto-reconnect {id}: down warning: {}",
+                    e.message
+                )));
+            }
+            match service.vpn_up(&id) {
+                Ok(s) => {
+                    let ok = matches!(
+                        s.status,
+                        vpn_switch_core::types::VpnConnStatus::Connected
+                    );
+                    let message = format!("vpn reconnect {id}: {:?}", s.status);
+                    let _ = ui_tx.send(UiEvent::Log(message.clone()));
+                    if let Some(w) = &s.warning {
+                        let _ = ui_tx.send(UiEvent::Log(format!("warning: {w}")));
+                    }
+                    let _ = ui_tx.send(UiEvent::ReconnectFinished {
+                        id: id.clone(),
+                        ok,
+                        message,
+                    });
+                    refresh_list(service, ui_tx);
+                    load_client_routes(service, &id, ui_tx);
+                }
+                Err(e) => {
+                    let message = match e.hint {
+                        Some(h) => format!("{} ({h})", e.message),
+                        None => e.message.clone(),
+                    };
+                    let _ = ui_tx.send(UiEvent::Log(format!(
+                        "auto-reconnect {id} failed: {message}"
+                    )));
+                    let _ = ui_tx.send(UiEvent::ReconnectFinished {
+                        id: id.clone(),
+                        ok: false,
+                        message,
+                    });
+                    refresh_list(service, ui_tx);
+                }
+            }
+        }
         BgCmd::Sync => match service.vpn_sync(SyncSource::All) {
             Ok(r) => {
                 let _ = ui_tx.send(UiEvent::Log(format!(
