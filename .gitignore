@@ -32,6 +32,7 @@ credentials
 **/secrets/
 
 # Packaging / build artifacts
+/dist/
 *.deb
 *.ddeb
 *.tar.gz

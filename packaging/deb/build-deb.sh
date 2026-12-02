@@ -87,8 +87,8 @@ Priority: optional
 Architecture: ${ARCH}
 Maintainer: VPN Switch <vpn-switch@local>
 Installed-Size: ${INSTALLED_SIZE}
-Depends: libc6, libgcc-s1, libstdc++6, libgtk-3-0, libayatana-appindicator3-1, policykit-1, iproute2
-Recommends: expect, network-manager, libxdo3
+Depends: libc6, libgcc-s1, libstdc++6, libgtk-3-0 | libgtk-3-0t64, libayatana-appindicator3-1 | libayatana-appindicator3-1t64, libxdo3, policykit-1, iproute2
+Recommends: expect, network-manager
 Homepage: https://vpn-switch.local
 Description: Corporate multi-VPN route manager (CLI + GUI)
  VPN Switch runs several corporate VPNs in parallel and applies selective
