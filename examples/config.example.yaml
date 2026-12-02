@@ -14,11 +14,11 @@ uplinks:
     enabled: true
     groups: []
 vpns:
-  - id: plonq
-    name: PLONQ
+  - id: office
+    name: Office VPN
     source: networkmanager
     enabled: true
-    nm_connection: "PLONQ vpn"
+    nm_connection: "Office VPN"
     underlay: lan              # lan | wifi | auto — failover if iface down
     routing_table: 100
     groups:
@@ -31,23 +31,23 @@ vpns:
             comment: "example corp LAN"
           - type: domain
             value: "jira.example.com"
-  - id: ibs
-    name: IBS DMZ
+  - id: remote
+    name: Remote Access
     source: cisco_anyconnect
     enabled: true
     anyconnect:
       # Empty/omit script → built-in expect/printf driver.
-      # Password: ~/.config/vpn-switch/secrets/ibs (HOST/GROUP/USER/PASSWORD).
+      # Password: ~/.config/vpn-switch/secrets/remote (HOST/GROUP/USER/PASSWORD).
       # Optional legacy script override:
       # script: "/path/to/anyconnect-auto.sh"
       vpn_bin: "/opt/cisco/anyconnect/bin/vpn"
-      host: "dmzconnect.ibs.ru"
-      group: "IBSDMZ"
-      user: "mstupakevich"
+      host: "vpn.example.com"
+      group: "Employees"
+      user: "alice"
     routing_table: 101
     groups:
-      - id: dmz
-        name: DMZ
+      - id: apps
+        name: Internal apps
         enabled: true
         entries:
           - type: ip

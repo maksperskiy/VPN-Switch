@@ -1,7 +1,7 @@
 vpn_switch_export:
   version: 1
   scope: group
-  vpn_id: plonq
+  vpn_id: office
   group:
     id: core
     name: Core services

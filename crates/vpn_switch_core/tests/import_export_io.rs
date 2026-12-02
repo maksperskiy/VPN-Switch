@@ -15,7 +15,7 @@ fn export_full_yaml_roundtrip_shape() {
     let cfg = parse_config_str(&example()).unwrap();
     let out = export_config(&cfg, ExportScope::Full, None, None, ExportFormat::Yaml).unwrap();
     assert!(out.contains("version: 1") || out.contains("version:1"));
-    assert!(out.contains("plonq"));
+    assert!(out.contains("office"));
 }
 
 #[test]
@@ -24,7 +24,7 @@ fn export_group_text() {
     let out = export_config(
         &cfg,
         ExportScope::Group,
-        Some("plonq"),
+        Some("office"),
         Some("core"),
         ExportFormat::Text,
     )
@@ -40,7 +40,7 @@ fn import_group_envelope_merge() {
 vpn_switch_export:
   version: 1
   scope: group
-  vpn_id: plonq
+  vpn_id: office
   group:
     id: core
     name: Core services
@@ -54,7 +54,7 @@ vpn_switch_export:
         &mut cfg,
         yaml,
         ImportOptions {
-            vpn_id: Some("plonq"),
+            vpn_id: Some("office"),
             group_id: Some("core"),
             mode: MergeMode::Merge,
             strict: true,
@@ -81,8 +81,8 @@ fn import_text_list() {
         &mut cfg,
         text,
         ImportOptions {
-            vpn_id: Some("ibs"),
-            group_id: Some("dmz"),
+            vpn_id: Some("remote"),
+            group_id: Some("apps"),
             mode: MergeMode::Merge,
             strict: false,
             allow_script_change: false,

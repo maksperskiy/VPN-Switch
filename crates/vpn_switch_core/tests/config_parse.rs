@@ -14,9 +14,9 @@ fn parses_example_config() {
     let cfg = parse_config_str(&example_yaml()).expect("parse example");
     assert_eq!(cfg.version, 1);
     assert_eq!(cfg.vpns.len(), 2);
-    assert_eq!(cfg.vpns[0].id, "plonq");
+    assert_eq!(cfg.vpns[0].id, "office");
     assert_eq!(cfg.vpns[0].source, Source::NetworkManager);
-    assert_eq!(cfg.vpns[0].nm_connection.as_deref(), Some("PLONQ vpn"));
+    assert_eq!(cfg.vpns[0].nm_connection.as_deref(), Some("Office VPN"));
     assert_eq!(cfg.vpns[1].source, Source::CiscoAnyconnect);
     assert!(cfg.vpns[1].anyconnect.is_some());
     assert_eq!(cfg.settings.domain_refresh_sec, 300);

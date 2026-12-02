@@ -1,8 +1,8 @@
 {
   "vpns": [
     {
-      "id": "plonq",
-      "name": "PLONQ",
+      "id": "office",
+      "name": "Office VPN",
       "source": "networkmanager",
       "enabled": true,
       "status": "connected",
@@ -10,8 +10,8 @@
       "routing_table": 100
     },
     {
-      "id": "ibs",
-      "name": "IBS DMZ",
+      "id": "remote",
+      "name": "Remote Access",
       "source": "cisco_anyconnect",
       "enabled": true,
       "status": "disconnected",
