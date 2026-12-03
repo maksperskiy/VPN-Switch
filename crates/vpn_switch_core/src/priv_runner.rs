@@ -300,7 +300,7 @@ pub fn discover_helper_path() -> PathBuf {
             "VPN_SWITCH_PRIV ignored (not an allowed helper path)"
         );
     }
-    if let Some(candidate) = helper_beside_exe() {
+    for candidate in crate::path_policy::helper_candidates() {
         if is_allowed_helper_path(&candidate) {
             return candidate;
         }

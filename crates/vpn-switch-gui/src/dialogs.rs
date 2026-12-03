@@ -4,7 +4,7 @@ use vpn_switch_core::config::{
 };
 use vpn_switch_core::doctor::DoctorReport;
 use vpn_switch_core::routing::{ApplyReport, RoutingPlanSet};
-use vpn_switch_core::types::{VpnMetaUpdate, VpnView};
+use vpn_switch_core::types::{UplinkMetaUpdate, UplinkView, VpnMetaUpdate, VpnView};
 
 use crate::theme::{ACCENT, DANGER};
 
@@ -16,8 +16,11 @@ pub struct DialogState {
     pub show_add_group: bool,
     pub show_about: bool,
     pub confirm_clear: bool,
+    /// When true, clear dialog targets uplink routes (not VPN).
+    pub confirm_clear_is_uplink: bool,
     pub confirm_apply_all: bool,
     pub confirm_remove_vpn: bool,
+    pub show_uplink_settings: bool,
     pub remove_vpn_id: String,
     pub remove_vpn_name: String,
     pub show_traffic_route: bool,
@@ -43,7 +46,37 @@ pub struct DialogState {
     pub traffic_route_groups: Vec<Group>,
     pub traffic_route_apply: bool,
     pub vpn_settings: VpnSettingsForm,
+    pub uplink_settings: UplinkSettingsForm,
     pub vpn_add: VpnAddForm,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct UplinkSettingsForm {
+    pub uplink_id: String,
+    pub kind_label: String,
+    pub name: String,
+    pub enabled: bool,
+    pub routing_table: String,
+    pub iface: String,
+    pub form_error: Option<String>,
+}
+
+impl UplinkSettingsForm {
+    pub fn load_from(u: &UplinkView) -> Self {
+        let kind_label = match u.kind {
+            vpn_switch_core::config::UplinkKind::Ethernet => "LAN",
+            vpn_switch_core::config::UplinkKind::Wifi => "Wi-Fi",
+        };
+        Self {
+            uplink_id: u.id.clone(),
+            kind_label: kind_label.into(),
+            name: u.name.clone(),
+            enabled: u.enabled,
+            routing_table: u.routing_table.to_string(),
+            iface: u.iface.clone().unwrap_or_default(),
+            form_error: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -316,11 +349,16 @@ pub fn confirm_clear_window(ctx: &Context, state: &mut DialogState) -> bool {
     let mut open = state.confirm_clear;
     let mut confirmed = false;
     let mut cancelled = false;
+    let body = if state.confirm_clear_is_uplink {
+        "Будут удалены только правила vpn-switch для выбранного uplink."
+    } else {
+        "Будут удалены только правила vpn-switch для выбранного VPN."
+    };
     egui::Window::new("Очистить маршруты?")
         .open(&mut open)
         .collapsible(false)
         .show(ctx, |ui| {
-            ui.label("Будут удалены только правила vpn-switch для выбранного VPN.");
+            ui.label(body);
             ui.horizontal(|ui| {
                 if ui.add(egui::Button::new("Очистить").fill(DANGER)).clicked() {
                     confirmed = true;
@@ -335,6 +373,82 @@ pub fn confirm_clear_window(ctx: &Context, state: &mut DialogState) -> bool {
     }
     state.confirm_clear = open;
     confirmed
+}
+
+pub struct UplinkSettingsSave {
+    pub uplink: String,
+    pub update: UplinkMetaUpdate,
+}
+
+pub fn uplink_settings_window(
+    ctx: &Context,
+    state: &mut DialogState,
+) -> Option<UplinkSettingsSave> {
+    let mut open = state.show_uplink_settings;
+    let mut saved = None;
+    let mut cancelled = false;
+    egui::Window::new("Настройки uplink")
+        .open(&mut open)
+        .default_width(420.0)
+        .show(ctx, |ui| {
+            let form = &mut state.uplink_settings;
+            ui.horizontal(|ui| {
+                ui.label("id");
+                ui.monospace(&form.uplink_id);
+                ui.separator();
+                ui.label(&form.kind_label);
+            });
+            ui.horizontal(|ui| {
+                ui.label("имя");
+                ui.text_edit_singleline(&mut form.name);
+            });
+            ui.checkbox(&mut form.enabled, "enabled (участвует в apply)");
+            ui.horizontal(|ui| {
+                ui.label("routing_table");
+                ui.text_edit_singleline(&mut form.routing_table);
+            });
+            ui.horizontal(|ui| {
+                ui.label("iface override");
+                ui.text_edit_singleline(&mut form.iface);
+            });
+            ui.label(
+                RichText::new("Пустой iface — автоопределение по kind (LAN/Wi‑Fi).")
+                    .small()
+                    .weak(),
+            );
+            if let Some(err) = &form.form_error {
+                ui.colored_label(DANGER, err);
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Сохранить").clicked() {
+                    match form.routing_table.trim().parse::<u32>() {
+                        Ok(table) => {
+                            form.form_error = None;
+                            saved = Some(UplinkSettingsSave {
+                                uplink: form.uplink_id.clone(),
+                                update: UplinkMetaUpdate {
+                                    name: form.name.clone(),
+                                    enabled: form.enabled,
+                                    routing_table: table,
+                                    iface: Some(form.iface.clone()),
+                                },
+                            });
+                        }
+                        Err(_) => {
+                            form.form_error = Some("routing_table: ожидается число".into());
+                        }
+                    }
+                }
+                if ui.button("Отмена").clicked() {
+                    cancelled = true;
+                }
+            });
+        });
+    if saved.is_some() || cancelled {
+        open = false;
+    }
+    state.show_uplink_settings = open;
+    saved
 }
 
 /// Confirm removing a VPN from config.yaml.

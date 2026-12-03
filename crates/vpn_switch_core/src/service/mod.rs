@@ -28,10 +28,11 @@ use crate::priv_runner::HybridRunner;
 use crate::process::CommandRunner;
 use crate::providers::{next_table, sync_discovered, ProviderStatus, SyncReport, VpnProvider};
 use crate::routing::{
-    build_app_plan, build_plan, build_uplink_plan, collect_domain_entries, commands_for_app_clear,
-    commands_for_apply, commands_for_clear, default_route_del_commands, execute_commands,
-    has_default_via_iface, list_iface_routes, resolve_domains, sanitize_default_route,
-    AppRoutingPlanSet, ApplyReport, ClientRoute, RoutingPlanSet,
+    build_app_plan, build_plan, build_uplink_plan, collect_domain_entries,
+    collect_uplink_domain_entries, commands_for_app_clear, commands_for_apply, commands_for_clear,
+    default_route_del_commands, execute_commands, has_default_via_iface, list_iface_routes,
+    resolve_domains, sanitize_default_route, AppRoutingPlanSet, ApplyReport, ClientRoute,
+    RoutingPlanSet,
 };
 use crate::secrets::{legacy_credentials_path, read_credentials_file, secrets_write, AcSecrets};
 use crate::traffic::{
@@ -39,7 +40,8 @@ use crate::traffic::{
     TrafficSnapshot,
 };
 use crate::types::{
-    SyncSource, UplinkView, VpnAddRequest, VpnConnStatus, VpnMetaUpdate, VpnStatus, VpnView,
+    SyncSource, UplinkMetaUpdate, UplinkView, VpnAddRequest, VpnConnStatus, VpnMetaUpdate,
+    VpnStatus, VpnView,
 };
 use crate::uplink::{
     ensure_default_uplinks, gateway_for_iface, list_link_operstate, live_uplinks,
@@ -369,6 +371,18 @@ fn find_group_mut<'a>(
     v.groups.iter_mut().find(|g| g.id == group).ok_or_else(|| {
         VpnSwitchError::new(ErrorKind::NotFound, format!("group '{group}' not found"))
             .with_vpn(vpn)
+            .with_group(group)
+    })
+}
+
+fn find_uplink_group_mut<'a>(
+    config: &'a mut Config,
+    uplink: &str,
+    group: &str,
+) -> VpnSwitchResult<&'a mut Group> {
+    let u = find_uplink_mut(config, uplink)?;
+    u.groups.iter_mut().find(|g| g.id == group).ok_or_else(|| {
+        VpnSwitchError::new(ErrorKind::NotFound, format!("group '{group}' not found"))
             .with_group(group)
     })
 }

@@ -15,18 +15,20 @@ use vpn_switch_core::Service;
 use crate::dialogs::{
     about_window, add_entry_window, add_group_window, confirm_apply_all_window,
     confirm_clear_window, confirm_remove_vpn_window, doctor_banner, doctor_window, preview_window,
-    traffic_route_window, vpn_add_window, vpn_settings_window, DialogState,
+    traffic_route_window, uplink_settings_window, vpn_add_window, vpn_settings_window, DialogState,
 };
 use crate::notify_desktop;
 use crate::reconnect::{
     ensure_state, on_reconnect_finished, on_status, ReconnectAction, ReconnectSettings,
     VpnReconnectState,
 };
+use crate::selection::Selection;
 use crate::theme::apply_system_visuals;
 use crate::tray::{TrayAction, TrayController};
 use crate::ui_detail::draw_detail;
 use crate::ui_list::draw_vpn_list;
 use crate::ui_traffic::{draw_traffic_tab, TrafficAction, TrafficUiState};
+use crate::ui_uplink_detail::draw_uplink_detail;
 use crate::worker::{spawn_worker, BgCmd, UiEvent, WorkerHandle};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -42,7 +44,7 @@ pub struct VpnSwitchApp {
     tray: Option<TrayController>,
     vpns: Vec<VpnView>,
     uplinks: Vec<UplinkView>,
-    selected: Option<String>,
+    selected: Option<Selection>,
     groups: Vec<Group>,
     client_routes: Vec<ClientRoute>,
     doctor: Option<DoctorReport>,
@@ -263,10 +265,10 @@ impl VpnSwitchApp {
                 UiEvent::Vpns(v) => {
                     self.poll_inflight = false;
                     if self.selected.is_none() {
-                        self.selected = v.first().map(|x| x.id.clone());
-                        if let Some(id) = &self.selected {
-                            let _ = self.cmd().send(BgCmd::LoadGroups(id.clone()));
-                            let _ = self.cmd().send(BgCmd::LoadClientRoutes(id.clone()));
+                        if let Some(first) = v.first() {
+                            self.selected = Some(Selection::Vpn(first.id.clone()));
+                            let _ = self.cmd().send(BgCmd::LoadGroups(first.id.clone()));
+                            let _ = self.cmd().send(BgCmd::LoadClientRoutes(first.id.clone()));
                         }
                     }
                     let done_ids: Vec<String> = self
@@ -320,7 +322,7 @@ impl VpnSwitchApp {
                     self.uplinks = u;
                 }
                 UiEvent::Groups { vpn, groups } => {
-                    if self.selected.as_deref() == Some(vpn.as_str()) {
+                    if self.selected.as_ref().and_then(|s| s.as_vpn()) == Some(vpn.as_str()) {
                         self.groups = groups.clone();
                     }
                     if self.dialogs.show_traffic_route
@@ -344,6 +346,9 @@ impl VpnSwitchApp {
                     self.groups_by_vpn.insert(vpn, groups);
                 }
                 UiEvent::UplinkGroups { uplink, groups } => {
+                    if self.selected.as_ref().and_then(|s| s.as_uplink()) == Some(uplink.as_str()) {
+                        self.groups = groups.clone();
+                    }
                     if self.dialogs.show_traffic_route
                         && self.dialogs.traffic_route_is_uplink
                         && self.dialogs.traffic_route_vpn == uplink
@@ -366,7 +371,7 @@ impl VpnSwitchApp {
                         .insert(format!("uplink:{uplink}"), groups);
                 }
                 UiEvent::ClientRoutes { vpn, routes } => {
-                    if self.selected.as_deref() == Some(vpn.as_str()) {
+                    if self.selected.as_ref().and_then(|s| s.as_vpn()) == Some(vpn.as_str()) {
                         self.client_routes = routes;
                     }
                 }
@@ -625,10 +630,17 @@ impl eframe::App for VpnSwitchApp {
                             &mut self.dialogs.show_add_vpn,
                         );
                         if self.selected != prev {
-                            if let Some(id) = &self.selected {
-                                let _ = cmd.send(BgCmd::LoadGroups(id.clone()));
-                                let _ = cmd.send(BgCmd::LoadClientRoutes(id.clone()));
-                                self.client_routes.clear();
+                            self.groups.clear();
+                            self.client_routes.clear();
+                            match &self.selected {
+                                Some(Selection::Vpn(id)) => {
+                                    let _ = cmd.send(BgCmd::LoadGroups(id.clone()));
+                                    let _ = cmd.send(BgCmd::LoadClientRoutes(id.clone()));
+                                }
+                                Some(Selection::Uplink(id)) => {
+                                    let _ = cmd.send(BgCmd::LoadUplinkGroups(id.clone()));
+                                }
+                                None => {}
                             }
                         }
                         ui.separator();
@@ -636,33 +648,51 @@ impl eframe::App for VpnSwitchApp {
                     });
 
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    let selected_view = self
-                        .vpns
-                        .iter()
-                        .find(|v| Some(v.id.as_str()) == self.selected.as_deref());
-                    let reconnecting = selected_view
-                        .map(|v| {
-                            self.reconnect
-                                .get(&v.id)
-                                .map(|s| s.in_flight && s.want_connected)
-                                .unwrap_or(false)
-                        })
-                        .unwrap_or(false);
                     let mut want_domain_refresh = false;
-                    draw_detail(
-                        ui,
-                        selected_view,
-                        &self.groups,
-                        &self.client_routes,
-                        busy,
-                        &mut self.pending_conn,
-                        reconnecting,
-                        &mut self.reconnect,
-                        &mut self.dialogs,
-                        &cmd,
-                        Some(self.domain_refreshed_at.elapsed()),
-                        &mut want_domain_refresh,
-                    );
+                    match &self.selected {
+                        Some(Selection::Uplink(id)) => {
+                            let selected_uplink =
+                                self.uplinks.iter().find(|u| u.id.as_str() == id.as_str());
+                            draw_uplink_detail(
+                                ui,
+                                selected_uplink,
+                                &self.groups,
+                                busy,
+                                &mut self.dialogs,
+                                &cmd,
+                                Some(self.domain_refreshed_at.elapsed()),
+                                &mut want_domain_refresh,
+                            );
+                        }
+                        _ => {
+                            let selected_view = self.vpns.iter().find(|v| {
+                                self.selected.as_ref().and_then(|s| s.as_vpn())
+                                    == Some(v.id.as_str())
+                            });
+                            let reconnecting = selected_view
+                                .map(|v| {
+                                    self.reconnect
+                                        .get(&v.id)
+                                        .map(|s| s.in_flight && s.want_connected)
+                                        .unwrap_or(false)
+                                })
+                                .unwrap_or(false);
+                            draw_detail(
+                                ui,
+                                selected_view,
+                                &self.groups,
+                                &self.client_routes,
+                                busy,
+                                &mut self.pending_conn,
+                                reconnecting,
+                                &mut self.reconnect,
+                                &mut self.dialogs,
+                                &cmd,
+                                Some(self.domain_refreshed_at.elapsed()),
+                                &mut want_domain_refresh,
+                            );
+                        }
+                    }
                     if want_domain_refresh {
                         self.expecting_domain_refresh = true;
                     }
@@ -728,13 +758,20 @@ impl eframe::App for VpnSwitchApp {
             });
         }
 
+        if let Some(save) = uplink_settings_window(ctx, &mut self.dialogs) {
+            let _ = self.cmd().send(BgCmd::UplinkUpdateMeta {
+                uplink: save.uplink,
+                update: save.update,
+            });
+        }
+
         if let Some(add) = vpn_add_window(ctx, &mut self.dialogs) {
             let id = add.request.id.clone();
             let _ = self.cmd().send(BgCmd::VpnAdd {
                 request: add.request,
                 password: add.password,
             });
-            self.selected = Some(id);
+            self.selected = Some(Selection::Vpn(id));
         }
 
         if let Some((target, group, entry, apply)) = traffic_route_window(ctx, &mut self.dialogs) {
@@ -778,25 +815,70 @@ impl eframe::App for VpnSwitchApp {
         }
 
         if let Some((group, entry)) = add_entry_window(ctx, &mut self.dialogs) {
-            if let Some(vpn) = self.selected.clone() {
-                let _ = self.cmd().send(BgCmd::EntryAdd { vpn, group, entry });
+            match &self.selected {
+                Some(Selection::Vpn(vpn)) => {
+                    let is_app =
+                        matches!(entry.entry_type, vpn_switch_core::config::EntryType::App);
+                    let _ = self.cmd().send(BgCmd::EntryAdd {
+                        vpn: vpn.clone(),
+                        group,
+                        entry,
+                    });
+                    if is_app {
+                        ensure_appsd_running(&mut self.log);
+                    }
+                }
+                Some(Selection::Uplink(uplink)) => {
+                    let is_app =
+                        matches!(entry.entry_type, vpn_switch_core::config::EntryType::App);
+                    let _ = self.cmd().send(BgCmd::UplinkEntryAdd {
+                        uplink: uplink.clone(),
+                        group,
+                        entry,
+                    });
+                    if is_app {
+                        ensure_appsd_running(&mut self.log);
+                    }
+                }
+                None => {}
             }
         }
 
         if let Some((group_id, name)) = add_group_window(ctx, &mut self.dialogs) {
-            if let Some(vpn) = self.selected.clone() {
-                let _ = self.cmd().send(BgCmd::GroupAdd {
-                    vpn,
-                    group_id,
-                    name: Some(name),
-                });
+            match &self.selected {
+                Some(Selection::Vpn(vpn)) => {
+                    let _ = self.cmd().send(BgCmd::GroupAdd {
+                        vpn: vpn.clone(),
+                        group_id,
+                        name: Some(name),
+                    });
+                }
+                Some(Selection::Uplink(uplink)) => {
+                    let _ = self.cmd().send(BgCmd::UplinkGroupAdd {
+                        uplink: uplink.clone(),
+                        group_id,
+                        name: Some(name),
+                    });
+                }
+                None => {}
             }
         }
 
         if confirm_clear_window(ctx, &mut self.dialogs) {
-            let _ = self.cmd().send(BgCmd::RoutesClear {
-                vpn: self.selected.clone(),
-            });
+            if self.dialogs.confirm_clear_is_uplink {
+                if let Some(id) = self.selected.as_ref().and_then(|s| s.as_uplink()) {
+                    let _ = self.cmd().send(BgCmd::RoutesClearUplink {
+                        uplink: id.to_string(),
+                    });
+                }
+            } else {
+                let vpn = self
+                    .selected
+                    .as_ref()
+                    .and_then(|s| s.as_vpn())
+                    .map(|s| s.to_string());
+                let _ = self.cmd().send(BgCmd::RoutesClear { vpn });
+            }
         }
 
         if confirm_apply_all_window(ctx, &mut self.dialogs) {
@@ -807,7 +889,7 @@ impl eframe::App for VpnSwitchApp {
         }
 
         if let Some(id) = confirm_remove_vpn_window(ctx, &mut self.dialogs) {
-            if self.selected.as_deref() == Some(id.as_str()) {
+            if self.selected.as_ref().and_then(|s| s.as_vpn()) == Some(id.as_str()) {
                 self.selected = None;
                 self.groups.clear();
                 self.client_routes.clear();

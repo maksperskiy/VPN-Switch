@@ -118,8 +118,22 @@ impl<'a> AnyConnectProvider<'a> {
 
     fn builtin_status(&self, vpn: &Vpn) -> VpnSwitchResult<ProviderStatus> {
         let bin = Self::vpn_bin(vpn)?;
-        let out = self.runner.run(&bin, &["status"])?;
-        Ok(parse_anyconnect_status(&out.stdout, &out.stderr))
+        // Prefer bounded status: a wedged `vpn status` during posture previously
+        // froze GUI Refresh/VpnUp with no timeout.
+        let output = std::process::Command::new("timeout")
+            .args(["15", &bin, "status"])
+            .output()
+            .or_else(|_| std::process::Command::new(&bin).arg("status").output())
+            .map_err(|e| {
+                VpnSwitchError::new(ErrorKind::Generic, format!("anyconnect status failed: {e}"))
+                    .with_vpn(&vpn.id)
+            })?;
+        if output.status.code() == Some(124) {
+            return Ok(ProviderStatus::Connecting);
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        Ok(parse_anyconnect_status(&stdout, &stderr))
     }
 }
 

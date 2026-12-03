@@ -1,6 +1,10 @@
 use std::process::Command;
+use std::time::Duration;
 
 use crate::error::{ErrorKind, VpnSwitchError, VpnSwitchResult};
+
+/// Safety net so a wedged Cisco `vpn status` / nmcli cannot freeze the GUI worker forever.
+pub const DEFAULT_CMD_TIMEOUT: Duration = Duration::from_secs(90);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandOutput {
@@ -42,7 +46,21 @@ pub struct SystemRunner;
 
 impl CommandRunner for SystemRunner {
     fn run(&self, program: &str, args: &[&str]) -> VpnSwitchResult<CommandOutput> {
-        let output = Command::new(program).args(args).output().map_err(|e| {
+        run_system(program, args, DEFAULT_CMD_TIMEOUT)
+    }
+}
+
+fn run_system(program: &str, args: &[&str], timeout: Duration) -> VpnSwitchResult<CommandOutput> {
+    let secs = timeout.as_secs().max(1);
+    // GNU/coreutils `timeout`: exit 124 when the child is killed on timeout.
+    // Avoid a bare `--` separator — some timeout builds treat it as the command.
+    let output = Command::new("timeout")
+        .arg(format!("{secs}s"))
+        .arg(program)
+        .args(args)
+        .output()
+        .or_else(|_| Command::new(program).args(args).output())
+        .map_err(|e| {
             let kind = if e.kind() == std::io::ErrorKind::PermissionDenied {
                 ErrorKind::Privilege
             } else {
@@ -50,12 +68,21 @@ impl CommandRunner for SystemRunner {
             };
             VpnSwitchError::new(kind, format!("failed to run `{program}`: {e}"))
         })?;
-        Ok(CommandOutput {
-            status: output.status.code().unwrap_or(1),
-            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        })
+
+    let status = output.status.code().unwrap_or(1);
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    if status == 124 {
+        return Err(VpnSwitchError::new(
+            ErrorKind::Generic,
+            format!("command timed out after {secs}s: {program}"),
+        ));
     }
+    Ok(CommandOutput {
+        status,
+        stdout,
+        stderr,
+    })
 }
 
 /// Queued responses for unit tests (`(program, args_joined) -> output` or FIFO).
@@ -117,5 +144,15 @@ mod tests {
         let out = runner.run("echo", &["hello"]).unwrap();
         assert_eq!(out.stdout, "hello");
         assert_eq!(runner.calls.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn system_runner_times_out_wedged_commands() {
+        let err = run_system("sleep", &["5"], Duration::from_secs(1)).unwrap_err();
+        assert!(
+            err.message.contains("timed out"),
+            "expected timeout error, got: {}",
+            err.message
+        );
     }
 }

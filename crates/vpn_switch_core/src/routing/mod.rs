@@ -16,5 +16,7 @@ pub use apply::{
 };
 pub use client_routes::{list_iface_routes, parse_iface_routes, ClientRoute};
 pub use plan::{build_plan, build_uplink_plan, PlannedRoute, RoutingPlan, RoutingPlanSet};
-pub use resolve::{collect_domain_entries, lookup_host, resolve_domains};
+pub use resolve::{
+    collect_domain_entries, collect_uplink_domain_entries, lookup_host, resolve_domains,
+};
 pub use sanitize::{default_route_del_commands, has_default_via_iface, sanitize_default_route};

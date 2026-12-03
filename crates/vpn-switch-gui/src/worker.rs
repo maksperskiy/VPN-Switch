@@ -10,7 +10,9 @@ use vpn_switch_core::import_export::MergeMode;
 use vpn_switch_core::routing::{ApplyReport, ClientRoute, RoutingPlanSet};
 use vpn_switch_core::secrets::AcSecrets;
 use vpn_switch_core::traffic::TrafficSnapshot;
-use vpn_switch_core::types::{SyncSource, UplinkView, VpnAddRequest, VpnMetaUpdate, VpnView};
+use vpn_switch_core::types::{
+    SyncSource, UplinkMetaUpdate, UplinkView, VpnAddRequest, VpnMetaUpdate, VpnView,
+};
 use vpn_switch_core::Service;
 
 #[derive(Debug)]
@@ -63,6 +65,39 @@ pub enum BgCmd {
         uplink: String,
         group: String,
         entry: Entry,
+    },
+    UplinkEntryRemove {
+        uplink: String,
+        group: String,
+        entry_type: EntryType,
+        value: String,
+    },
+    UplinkGroupAdd {
+        uplink: String,
+        group_id: String,
+        name: Option<String>,
+    },
+    UplinkGroupSetEnabled {
+        uplink: String,
+        group: String,
+        enabled: bool,
+    },
+    UplinkUpdateMeta {
+        uplink: String,
+        update: UplinkMetaUpdate,
+    },
+    RoutesApplyUplink {
+        uplink: String,
+        dry_run: bool,
+    },
+    RoutesPreviewUplink {
+        uplink: String,
+    },
+    RoutesClearUplink {
+        uplink: String,
+    },
+    RoutesRefreshUplink {
+        uplink: String,
     },
     ImportFile {
         path: std::path::PathBuf,
@@ -146,16 +181,24 @@ pub fn spawn_worker(service: Arc<Service>) -> WorkerHandle {
                 BgCmd::Shutdown => break,
                 other => {
                     // Connect/disconnect can take minutes (AnyConnect posture). Run them
-                    // off the worker loop so a later VpnDown can queue behind the lock
-                    // without blocking Refresh/Doctor on the worker thread.
+                    // (and Refresh) off the worker loop so a wedged `vpn status` cannot
+                    // block VpnUp/VpnDown sitting in the channel.
                     if runs_detached(&other) {
                         let service = Arc::clone(&service);
                         let ui_tx = ui_tx.clone();
                         let busy_depth = Arc::clone(&busy_depth);
                         let connect_lock = Arc::clone(&connect_lock);
                         let block_ui = cmd_blocks_ui(&other);
+                        let take_connect_lock = matches!(
+                            &other,
+                            BgCmd::VpnUp(_) | BgCmd::VpnDown(_) | BgCmd::VpnReconnect(_)
+                        );
                         thread::spawn(move || {
-                            let _guard = connect_lock.lock().unwrap_or_else(|e| e.into_inner());
+                            let _guard = if take_connect_lock {
+                                Some(connect_lock.lock().unwrap_or_else(|e| e.into_inner()))
+                            } else {
+                                None
+                            };
                             run_with_busy(&service, other, &ui_tx, &busy_depth, block_ui);
                         });
                     } else if needs_connect_lock(&other) {
@@ -177,7 +220,7 @@ pub fn spawn_worker(service: Arc<Service>) -> WorkerHandle {
 fn runs_detached(cmd: &BgCmd) -> bool {
     matches!(
         cmd,
-        BgCmd::VpnUp(_) | BgCmd::VpnDown(_) | BgCmd::VpnReconnect(_)
+        BgCmd::VpnUp(_) | BgCmd::VpnDown(_) | BgCmd::VpnReconnect(_) | BgCmd::Refresh
     )
 }
 
@@ -189,6 +232,9 @@ fn needs_connect_lock(cmd: &BgCmd) -> bool {
             | BgCmd::RoutesClear { .. }
             | BgCmd::RoutesRefresh { .. }
             | BgCmd::RoutesApplyUplinks
+            | BgCmd::RoutesApplyUplink { .. }
+            | BgCmd::RoutesClearUplink { .. }
+            | BgCmd::RoutesRefreshUplink { .. }
             | BgCmd::SanitizeVpn(_)
     )
 }
@@ -402,12 +448,90 @@ fn handle_cmd(service: &Service, cmd: BgCmd, ui_tx: &Sender<UiEvent>) {
                     let _ = ui_tx.send(UiEvent::Log(format!(
                         "uplink entry added in {uplink}/{group}"
                     )));
-                    match service.uplink_group_list(&uplink) {
-                        Ok(groups) => {
-                            let _ = ui_tx.send(UiEvent::UplinkGroups { uplink, groups });
-                        }
-                        Err(e) => send_err(ui_tx, e.message, e.hint),
-                    }
+                    load_uplink_groups(service, &uplink, ui_tx);
+                }
+                Err(e) => send_err(ui_tx, e.message, e.hint),
+            }
+        }
+        BgCmd::UplinkEntryRemove {
+            uplink,
+            group,
+            entry_type,
+            value,
+        } => match service.uplink_entry_remove(&uplink, &group, entry_type, &value) {
+            Ok(()) => {
+                let _ = ui_tx.send(UiEvent::Log(format!(
+                    "uplink entry removed from {uplink}/{group}"
+                )));
+                load_uplink_groups(service, &uplink, ui_tx);
+            }
+            Err(e) => send_err(ui_tx, e.message, e.hint),
+        },
+        BgCmd::UplinkGroupAdd {
+            uplink,
+            group_id,
+            name,
+        } => match service.uplink_group_add(&uplink, &group_id, name.as_deref()) {
+            Ok(()) => {
+                let _ = ui_tx.send(UiEvent::Log(format!(
+                    "uplink group added {uplink}/{group_id}"
+                )));
+                load_uplink_groups(service, &uplink, ui_tx);
+            }
+            Err(e) => send_err(ui_tx, e.message, e.hint),
+        },
+        BgCmd::UplinkGroupSetEnabled {
+            uplink,
+            group,
+            enabled,
+        } => match service.uplink_group_set_enabled(&uplink, &group, enabled) {
+            Ok(()) => {
+                let _ = ui_tx.send(UiEvent::Log(format!(
+                    "uplink group {uplink}/{group} enabled={enabled}"
+                )));
+                load_uplink_groups(service, &uplink, ui_tx);
+            }
+            Err(e) => send_err(ui_tx, e.message, e.hint),
+        },
+        BgCmd::UplinkUpdateMeta { uplink, update } => {
+            match service.uplink_update_meta(&uplink, update) {
+                Ok(()) => {
+                    let _ = ui_tx.send(UiEvent::Log(format!("uplink settings saved: {uplink}")));
+                    refresh_list(service, ui_tx);
+                    load_uplink_groups(service, &uplink, ui_tx);
+                }
+                Err(e) => send_err(ui_tx, e.message, e.hint),
+            }
+        }
+        BgCmd::RoutesApplyUplink { uplink, dry_run } => {
+            match service.routes_apply_uplinks(Some(&uplink), dry_run) {
+                Ok(r) => {
+                    let _ = ui_tx.send(UiEvent::Apply(r));
+                    let _ = ui_tx.send(UiEvent::Log(format!("uplink routes apply: {uplink}")));
+                }
+                Err(e) => send_err(ui_tx, e.message, e.hint),
+            }
+        }
+        BgCmd::RoutesPreviewUplink { uplink } => {
+            match service.routes_preview_uplinks(Some(&uplink)) {
+                Ok(p) => {
+                    let _ = ui_tx.send(UiEvent::Preview(p));
+                }
+                Err(e) => send_err(ui_tx, e.message, e.hint),
+            }
+        }
+        BgCmd::RoutesClearUplink { uplink } => match service.routes_clear_uplinks(Some(&uplink)) {
+            Ok(r) => {
+                let _ = ui_tx.send(UiEvent::Apply(r));
+                let _ = ui_tx.send(UiEvent::Log(format!("uplink routes clear: {uplink}")));
+            }
+            Err(e) => send_err(ui_tx, e.message, e.hint),
+        },
+        BgCmd::RoutesRefreshUplink { uplink } => {
+            match service.routes_refresh_uplinks(Some(&uplink)) {
+                Ok(r) => {
+                    let _ = ui_tx.send(UiEvent::Apply(r));
+                    let _ = ui_tx.send(UiEvent::Log(format!("uplink routes refresh: {uplink}")));
                 }
                 Err(e) => send_err(ui_tx, e.message, e.hint),
             }
@@ -525,7 +649,7 @@ fn handle_cmd(service: &Service, cmd: BgCmd, ui_tx: &Sender<UiEvent>) {
             }
             Err(e) => send_err(ui_tx, e.message, e.hint),
         },
-        BgCmd::RoutesApplyUplinks => match service.routes_apply_uplinks(false) {
+        BgCmd::RoutesApplyUplinks => match service.routes_apply_uplinks(None, false) {
             Ok(r) => {
                 let _ = ui_tx.send(UiEvent::Log(format!(
                     "uplink routes: {} cmds",
@@ -556,6 +680,19 @@ fn load_groups(service: &Service, vpn: &str, ui_tx: &Sender<UiEvent>) {
         Ok(groups) => {
             let _ = ui_tx.send(UiEvent::Groups {
                 vpn: vpn.to_string(),
+                groups,
+            });
+        }
+        Err(e) => send_err(ui_tx, e.message, e.hint),
+    }
+}
+
+fn load_uplink_groups(service: &Service, uplink: &str, ui_tx: &Sender<UiEvent>) {
+    let _ = service.uplink_ensure_group(uplink);
+    match service.uplink_group_list(uplink) {
+        Ok(groups) => {
+            let _ = ui_tx.send(UiEvent::UplinkGroups {
+                uplink: uplink.to_string(),
                 groups,
             });
         }

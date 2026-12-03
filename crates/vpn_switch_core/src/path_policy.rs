@@ -88,8 +88,8 @@ pub fn is_allowed_helper_path(path: &Path) -> bool {
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Ok(exe_canon) = exe.canonicalize() {
-            if let Some(dir) = exe_canon.parent() {
-                if canon == dir.join("vpn-switch-priv") {
+            for candidate in helper_candidates_from_exe_dir(exe_canon.parent()) {
+                if canon == candidate {
                     return true;
                 }
             }
@@ -100,9 +100,27 @@ pub fn is_allowed_helper_path(path: &Path) -> bool {
 
 /// Candidate next to current executable (logical, may not exist yet).
 pub fn helper_beside_exe() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    let dir = exe.parent()?;
-    Some(dir.join("vpn-switch-priv"))
+    helper_candidates().into_iter().next()
+}
+
+/// Discovery order: beside the binary, then `../libexec/` (deb / stage layout).
+pub fn helper_candidates() -> Vec<PathBuf> {
+    let exe = match std::env::current_exe() {
+        Ok(p) => p,
+        Err(_) => return Vec::new(),
+    };
+    helper_candidates_from_exe_dir(exe.parent())
+}
+
+fn helper_candidates_from_exe_dir(dir: Option<&Path>) -> Vec<PathBuf> {
+    let Some(dir) = dir else {
+        return Vec::new();
+    };
+    let mut out = vec![dir.join("vpn-switch-priv")];
+    if let Some(parent) = dir.parent() {
+        out.push(parent.join("libexec").join("vpn-switch-priv"));
+    }
+    out
 }
 
 #[cfg(test)]

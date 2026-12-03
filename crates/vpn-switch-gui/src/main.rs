@@ -13,11 +13,13 @@ mod app;
 mod dialogs;
 mod notify_desktop;
 mod reconnect;
+mod selection;
 mod theme;
 mod tray;
 mod ui_detail;
 mod ui_list;
 mod ui_traffic;
+mod ui_uplink_detail;
 mod worker;
 
 use std::path::{Path, PathBuf};

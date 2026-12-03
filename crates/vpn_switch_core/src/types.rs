@@ -59,6 +59,16 @@ pub struct UplinkView {
     pub enabled: bool,
 }
 
+/// Editable uplink fields (id / kind / groups are not changed here).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UplinkMetaUpdate {
+    pub name: String,
+    pub enabled: bool,
+    pub routing_table: u32,
+    /// `None` or empty → clear override (auto-detect by kind).
+    pub iface: Option<String>,
+}
+
 /// Create a new VPN entry (persisted to config.yaml).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VpnAddRequest {

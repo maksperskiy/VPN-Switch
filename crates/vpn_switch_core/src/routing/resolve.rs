@@ -57,18 +57,31 @@ pub fn collect_domain_entries(config: &crate::config::Config, vpn_id: Option<&st
         }
     }
     if vpn_id.is_none() {
-        for up in &config.uplinks {
-            if !up.enabled {
+        out.extend(collect_uplink_domain_entries(config, None));
+    }
+    out
+}
+
+/// Domain entries from enabled uplink groups (or one uplink).
+pub fn collect_uplink_domain_entries(
+    config: &crate::config::Config,
+    uplink_id: Option<&str>,
+) -> Vec<Entry> {
+    let mut out = Vec::new();
+    for up in &config.uplinks {
+        if !up.enabled {
+            continue;
+        }
+        if uplink_id.map(|id| id != up.id).unwrap_or(false) {
+            continue;
+        }
+        for g in &up.groups {
+            if !g.enabled {
                 continue;
             }
-            for g in &up.groups {
-                if !g.enabled {
-                    continue;
-                }
-                for e in &g.entries {
-                    if e.entry_type == EntryType::Domain {
-                        out.push(e.clone());
-                    }
+            for e in &g.entries {
+                if e.entry_type == EntryType::Domain {
+                    out.push(e.clone());
                 }
             }
         }

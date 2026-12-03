@@ -2,6 +2,7 @@ use egui::{RichText, Sense, Ui};
 use vpn_switch_core::config::{Source, UplinkKind};
 use vpn_switch_core::types::{UplinkView, VpnConnStatus, VpnView};
 
+use crate::selection::Selection;
 use crate::theme::{ACCENT, STATUS_ERR, STATUS_OFF, STATUS_OK, STATUS_WARN};
 use crate::worker::BgCmd;
 
@@ -9,7 +10,7 @@ pub fn draw_vpn_list(
     ui: &mut Ui,
     vpns: &[VpnView],
     uplinks: &[UplinkView],
-    selected: &mut Option<String>,
+    selected: &mut Option<Selection>,
     busy: bool,
     cmd: &std::sync::mpsc::Sender<BgCmd>,
     show_add_vpn: &mut bool,
@@ -53,7 +54,7 @@ pub fn draw_vpn_list(
         .id_salt("vpn_list_scroll")
         .show(ui, |ui| {
             for v in vpns {
-                let is_sel = selected.as_deref() == Some(v.id.as_str());
+                let is_sel = matches!(selected, Some(Selection::Vpn(id)) if id == &v.id);
                 let resp = egui::Frame::NONE
                     .fill(if is_sel {
                         ui.visuals().selection.bg_fill
@@ -73,7 +74,7 @@ pub fn draw_vpn_list(
                     .response
                     .interact(Sense::click());
                 if resp.clicked() {
-                    *selected = Some(v.id.clone());
+                    *selected = Some(Selection::Vpn(v.id.clone()));
                     let _ = cmd.send(BgCmd::LoadGroups(v.id.clone()));
                 }
             }
@@ -100,22 +101,38 @@ pub fn draw_vpn_list(
             UplinkKind::Wifi => "Wi-Fi",
         };
         let iface = u.iface.as_deref().unwrap_or("?");
-        ui.horizontal(|ui| {
-            let label = RichText::new(format!("{status}  {kind} ({iface})"));
-            let label = if u.is_default_effective {
-                label.color(ACCENT)
+        let is_sel = matches!(selected, Some(Selection::Uplink(id)) if id == &u.id);
+        let resp = egui::Frame::NONE
+            .fill(if is_sel {
+                ui.visuals().selection.bg_fill
             } else {
-                label
-            };
-            ui.label(label).on_hover_text(tip);
-            if ui
-                .add_enabled(!busy && u.up, egui::Button::new("Default").small())
-                .on_hover_text("Сделать этот uplink default")
-                .clicked()
-            {
-                let _ = cmd.send(BgCmd::SetDefaultUplink(u.id.clone()));
-            }
-        });
+                egui::Color32::TRANSPARENT
+            })
+            .inner_margin(4.0)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let label = RichText::new(format!("{status}  {kind} ({iface})"));
+                    let label = if u.is_default_effective {
+                        label.color(ACCENT)
+                    } else {
+                        label
+                    };
+                    ui.label(label).on_hover_text(tip);
+                    if ui
+                        .add_enabled(!busy && u.up, egui::Button::new("Default").small())
+                        .on_hover_text("Сделать этот uplink default")
+                        .clicked()
+                    {
+                        let _ = cmd.send(BgCmd::SetDefaultUplink(u.id.clone()));
+                    }
+                });
+            })
+            .response
+            .interact(Sense::click());
+        if resp.clicked() {
+            *selected = Some(Selection::Uplink(u.id.clone()));
+            let _ = cmd.send(BgCmd::LoadUplinkGroups(u.id.clone()));
+        }
     }
     ui.add_enabled_ui(!busy, |ui| {
         if ui
@@ -127,7 +144,7 @@ pub fn draw_vpn_list(
         }
         if ui
             .small_button("Apply uplink routes")
-            .on_hover_text("Policy routes для групп uplink")
+            .on_hover_text("Policy routes для всех uplink")
             .clicked()
         {
             let _ = cmd.send(BgCmd::RoutesApplyUplinks);

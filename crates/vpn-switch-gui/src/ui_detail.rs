@@ -10,6 +10,15 @@ use crate::reconnect::{ensure_state, VpnReconnectState};
 use crate::theme::{toggle_switch, DANGER, STATUS_OK};
 use crate::worker::BgCmd;
 
+/// Connect/disconnect toggle availability.
+///
+/// Global `busy` (routes apply, another VPN's Up/Down) must NOT freeze this control —
+/// otherwise AnyConnect `keep_connected` leaves the whole GUI stuck on «занято…».
+/// Only block while this VPN is already disconnecting (avoid stacked Down).
+pub fn conn_toggle_enabled(disconnecting: bool) -> bool {
+    !disconnecting
+}
+
 pub fn draw_detail(
     ui: &mut Ui,
     selected: Option<&VpnView>,
@@ -103,8 +112,7 @@ pub fn draw_detail(
         let disconnecting = pending_for_me == Some(false);
         let in_flight = connecting || disconnecting;
         let mut on = pending_for_me.unwrap_or(live_on);
-        // Allow cancel while connecting (even if worker busy); block only during disconnect / other ops.
-        let toggle_enabled = connecting || (!busy && !disconnecting);
+        let toggle_enabled = conn_toggle_enabled(disconnecting);
 
         if in_flight {
             ui.spinner();
@@ -177,6 +185,7 @@ pub fn draw_detail(
                 .on_hover_text(format!("vpn-switch routes clear --vpn {}", v.id))
                 .clicked()
             {
+                dialogs.confirm_clear_is_uplink = false;
                 dialogs.confirm_clear = true;
             }
         });
@@ -387,5 +396,22 @@ fn entry_type_label(t: EntryType) -> &'static str {
         EntryType::Cidr => "cidr",
         EntryType::Domain => "domain",
         EntryType::App => "app",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::conn_toggle_enabled;
+
+    #[test]
+    fn toggle_stays_enabled_while_other_work_is_busy() {
+        // Previously: `connecting || (!busy && !disconnecting)` froze all toggles
+        // whenever any VpnUp/routes op set global busy (e.g. IBS keep_connected).
+        assert!(conn_toggle_enabled(false));
+    }
+
+    #[test]
+    fn toggle_disabled_only_while_this_vpn_disconnecting() {
+        assert!(!conn_toggle_enabled(true));
     }
 }

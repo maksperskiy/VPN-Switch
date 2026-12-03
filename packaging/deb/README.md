@@ -31,7 +31,7 @@ sudo apt install build-essential pkg-config libgtk-3-dev \
 ## Install
 
 ```bash
-sudo apt install ./dist/vpn-switch_0.3.0-1_amd64.deb
+sudo apt install ./dist/vpn-switch_0.3.4-1_amd64.deb
 mkdir -p ~/.config/vpn-switch
 cp -n /usr/share/doc/vpn-switch/examples/config.example.yaml \
   ~/.config/vpn-switch/config.yaml

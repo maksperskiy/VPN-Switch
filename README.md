@@ -97,7 +97,7 @@ vpn-switch routes apply --format json
 
 ```bash
 ./packaging/deb/build-deb.sh --docker   # Ubuntu 20.04 / glibc 2.31 → 20.04+
-sudo apt install ./dist/vpn-switch_0.3.0-1_amd64.deb
+sudo apt install ./dist/vpn-switch_0.3.4-1_amd64.deb
 ```
 
 Подробности: [packaging/deb/README.md](packaging/deb/README.md).
