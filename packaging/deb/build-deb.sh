@@ -83,16 +83,23 @@ if [[ "$INSIDE_DOCKER" -eq 0 && -z "$MIN_GLIBC" ]]; then
 fi
 MIN_GLIBC="${MIN_GLIBC:-2.31}"
 
-echo "==> cargo build --release (vpn-switch, vpn-switch-gui, vpn-switch-priv)"
+echo "==> cargo test -p vpn_switch_core (gate before release build)"
 echo "    CARGO_TARGET_DIR=$TARGET_DIR"
 (
   cd "$ROOT"
   export CARGO_TARGET_DIR="$TARGET_DIR"
-  cargo build --release -p vpn-switch -p vpn-switch-gui -p vpn-switch-priv
+  cargo test -p vpn_switch_core
+)
+
+echo "==> cargo build --release (vpn-switch, vpn-switch-gui, vpn-switch-priv, vpn-switch-appsd)"
+(
+  cd "$ROOT"
+  export CARGO_TARGET_DIR="$TARGET_DIR"
+  cargo build --release -p vpn-switch -p vpn-switch-gui -p vpn-switch-priv -p vpn-switch-appsd
 )
 
 BIN_DIR="$TARGET_DIR/release"
-for b in vpn-switch vpn-switch-gui vpn-switch-priv; do
+for b in vpn-switch vpn-switch-gui vpn-switch-priv vpn-switch-appsd; do
   [[ -x "$BIN_DIR/$b" ]] || { echo "missing binary: $BIN_DIR/$b" >&2; exit 1; }
 done
 
@@ -108,6 +115,7 @@ mkdir -p \
   "$STAGE/DEBIAN" \
   "$STAGE/usr/bin" \
   "$STAGE/usr/libexec" \
+  "$STAGE/usr/lib/systemd/user" \
   "$STAGE/usr/share/applications" \
   "$STAGE/usr/share/polkit-1/actions" \
   "$STAGE/usr/share/icons/hicolor/128x128/apps" \
@@ -116,9 +124,13 @@ mkdir -p \
 
 install -m 0755 "$BIN_DIR/vpn-switch" "$STAGE/usr/bin/vpn-switch"
 install -m 0755 "$BIN_DIR/vpn-switch-gui" "$STAGE/usr/bin/vpn-switch-gui"
+install -m 0755 "$BIN_DIR/vpn-switch-appsd" "$STAGE/usr/bin/vpn-switch-appsd"
 install -m 0755 "$BIN_DIR/vpn-switch-priv" "$STAGE/usr/libexec/vpn-switch-priv"
+install -m 0644 "$ROOT/packaging/systemd/vpn-switch-appsd.service" \
+  "$STAGE/usr/lib/systemd/user/vpn-switch-appsd.service"
 
-install -m 0644 "$DEB_DIR/org.vpn_switch.priv.policy" \
+# Canonical policy lives in packaging/polkit/ (deb copy is not the source of truth).
+install -m 0644 "$ROOT/packaging/polkit/org.vpn_switch.priv.policy" \
   "$STAGE/usr/share/polkit-1/actions/org.vpn_switch.priv.policy"
 install -m 0644 "$DEB_DIR/vpn-switch.desktop" \
   "$STAGE/usr/share/applications/vpn-switch.desktop"
@@ -157,12 +169,12 @@ Architecture: ${ARCH}
 Maintainer: VPN Switch <vpn-switch@local>
 Installed-Size: ${INSTALLED_SIZE}
 Depends: libc6 (>= ${MIN_GLIBC}), libgcc-s1, libstdc++6, libgtk-3-0 | libgtk-3-0t64, libayatana-appindicator3-1 | libayatana-appindicator3-1t64, libxdo3, policykit-1, iproute2
-Recommends: expect, network-manager
+Recommends: expect, network-manager, nftables
 Homepage: https://vpn-switch.local
 Description: Corporate multi-VPN route manager (CLI + GUI)
  VPN Switch runs several corporate VPNs in parallel and applies selective
- IP/CIDR/domain routes. Includes GUI with tray, CLI for automation, and a
- polkit-backed privileged helper for ip rule/route.
+ IP/CIDR/domain/app routes. Includes GUI with tray, CLI for automation,
+ app cgroup/fwmark daemon, and a polkit-backed privileged helper.
 EOF
 
 install -m 0755 "$DEB_DIR/postinst" "$STAGE/DEBIAN/postinst"

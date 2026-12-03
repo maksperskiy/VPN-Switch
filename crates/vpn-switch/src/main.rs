@@ -1,14 +1,16 @@
 mod output;
+mod table;
 mod vpn_ops;
 
+use std::io::{self, Read};
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use output::{print_error, print_json, print_ok_table, OutputFormat};
-use vpn_switch_core::config::{Entry, EntryType};
+use vpn_switch_core::config::{init_config, AppMatch, Entry, EntryType};
 use vpn_switch_core::import_export::{ExportFormat, ExportScope, MergeMode};
 use vpn_switch_core::types::SyncSource;
-use vpn_switch_core::Service;
+use vpn_switch_core::{Service, VpnSwitchError};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -90,10 +92,15 @@ enum Commands {
         #[command(subcommand)]
         action: GroupCmd,
     },
-    /// Manage ip/cidr/domain entries in a group
+    /// Manage ip/cidr/domain/app entries in a group
     Entry {
         #[command(subcommand)]
         action: EntryCmd,
+    },
+    /// App-based (cgroup/fwmark) routing status
+    Apps {
+        #[command(subcommand)]
+        action: AppsCmd,
     },
     /// Preview / apply / clear selective policy routes
     Routes {
@@ -155,6 +162,8 @@ enum VpnCmd {
         #[arg(long, value_enum, default_value_t = SyncSourceArg::All)]
         source: SyncSourceArg,
     },
+    /// Remove a VPN profile from config.yaml (and secrets/<id>)
+    Rm { id: String },
     /// Add a VPN profile to config.yaml
     Add {
         #[arg(long)]
@@ -177,7 +186,11 @@ enum VpnCmd {
         script: Option<String>,
         #[arg(long, help = "Write password to secrets/<id>, never YAML")]
         password: Option<String>,
-        #[arg(long, default_value_t = false, help = "GUI auto-reconnect seed flag")]
+        #[arg(
+            long,
+            default_value_t = false,
+            help = "GUI auto-reconnect while tray app runs (no effect in CLI alone)"
+        )]
         keep_connected: bool,
         #[arg(long, default_value_t = false, help = "Set enabled=false in config")]
         disabled: bool,
@@ -191,7 +204,11 @@ enum VpnCmd {
         name: Option<String>,
         #[arg(long, value_parser = vpn_ops::parse_bool_flag)]
         enabled: Option<bool>,
-        #[arg(long, value_parser = vpn_ops::parse_bool_flag, help = "GUI keep-alive flag")]
+        #[arg(
+            long,
+            value_parser = vpn_ops::parse_bool_flag,
+            help = "GUI keep-alive while tray app runs (inert without vpn-switch-gui)"
+        )]
         keep_connected: Option<bool>,
         #[arg(long, value_parser = vpn_ops::parse_underlay, help = "auto|lan|wifi")]
         underlay: Option<vpn_switch_core::config::UnderlayPref>,
@@ -232,9 +249,13 @@ enum VpnSecretsCmd {
         group: Option<String>,
         #[arg(long)]
         user: Option<String>,
-        #[arg(long)]
+        #[arg(long, help = "Password (prefer --password-stdin to avoid argv/ps)")]
         password: Option<String>,
+        #[arg(long, help = "Read password from stdin (single line)")]
+        password_stdin: bool,
     },
+    /// Show redacted secrets metadata (never prints password)
+    Show { id: String },
     /// Import ~/.config/anyconnect/credentials into secrets/<id>
     ImportLegacy {
         id: String,
@@ -272,20 +293,11 @@ enum GroupCmd {
         name: Option<String>,
     },
     /// Remove a group
-    Rm {
-        vpn_id: String,
-        group_id: String,
-    },
+    Rm { vpn_id: String, group_id: String },
     /// Enable a group in routing plans
-    Enable {
-        vpn_id: String,
-        group_id: String,
-    },
+    Enable { vpn_id: String, group_id: String },
     /// Disable a group in routing plans
-    Disable {
-        vpn_id: String,
-        group_id: String,
-    },
+    Disable { vpn_id: String, group_id: String },
     /// Rename a group display name
     Rename {
         vpn_id: String,
@@ -303,7 +315,7 @@ enum EntryCmd {
         #[arg(long)]
         group: Option<String>,
     },
-    /// Add exactly one of --ip / --cidr / --domain
+    /// Add exactly one of --ip / --cidr / --domain / --app
     Add {
         vpn_id: String,
         #[arg(long)]
@@ -314,10 +326,14 @@ enum EntryCmd {
         cidr: Option<String>,
         #[arg(long)]
         domain: Option<String>,
+        #[arg(long, help = "App name/path (requires --match)")]
+        app: Option<String>,
+        #[arg(long, value_enum, help = "binary|path|desktop (with --app)")]
+        r#match: Option<AppMatchArg>,
         #[arg(long)]
         comment: Option<String>,
     },
-    /// Remove exactly one of --ip / --cidr / --domain
+    /// Remove exactly one of --ip / --cidr / --domain / --app
     Rm {
         vpn_id: String,
         #[arg(long)]
@@ -328,6 +344,38 @@ enum EntryCmd {
         cidr: Option<String>,
         #[arg(long)]
         domain: Option<String>,
+        #[arg(long)]
+        app: Option<String>,
+        #[arg(long, value_enum)]
+        r#match: Option<AppMatchArg>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum AppMatchArg {
+    Binary,
+    Path,
+    Desktop,
+}
+
+impl From<AppMatchArg> for AppMatch {
+    fn from(v: AppMatchArg) -> Self {
+        match v {
+            AppMatchArg::Binary => AppMatch::Binary,
+            AppMatchArg::Path => AppMatch::Path,
+            AppMatchArg::Desktop => AppMatch::Desktop,
+        }
+    }
+}
+
+#[derive(Debug, Subcommand)]
+enum AppsCmd {
+    /// Show matched PIDs and app routing plan
+    Status,
+    /// Preview cgroup/fwmark commands
+    Preview {
+        #[arg(long, help = "Filter by VPN or uplink id")]
+        target: Option<String>,
     },
 }
 
@@ -366,6 +414,13 @@ enum ConfigCmd {
     Path,
     /// Validate config.yaml
     Validate,
+    /// Create starter config.yaml if missing
+    Init {
+        #[arg(long, help = "Overwrite existing config")]
+        force: bool,
+        #[arg(long, help = "Copy from this example YAML instead of empty starter")]
+        from_example: Option<PathBuf>,
+    },
 }
 
 fn default_config_path() -> PathBuf {
@@ -397,7 +452,11 @@ fn run(cli: Cli) -> i32 {
 
     if matches!(cli.command, Commands::Gui) {
         let status = std::process::Command::new("vpn-switch-gui")
-            .args(cli.config.iter().flat_map(|p| ["--config".into(), p.display().to_string()]))
+            .args(
+                cli.config
+                    .iter()
+                    .flat_map(|p| ["--config".into(), p.display().to_string()]),
+            )
             .status();
         return match status {
             Ok(s) => s.code().unwrap_or(1),
@@ -407,6 +466,42 @@ fn run(cli: Cli) -> i32 {
                 );
                 1
             }
+        };
+    }
+
+    // Path / init work without an existing config file.
+    if let Commands::Config {
+        action: ConfigCmd::Path,
+    } = &cli.command
+    {
+        let path = config_path.display().to_string();
+        if format == OutputFormat::Json {
+            print_json(&serde_json::json!({ "path": path }));
+        } else {
+            print_ok_table(&path);
+        }
+        return 0;
+    }
+    if let Commands::Config {
+        action: ConfigCmd::Init {
+            force,
+            from_example,
+        },
+    } = &cli.command
+    {
+        return match init_config(&config_path, *force, from_example.as_deref()) {
+            Ok(()) => {
+                if format == OutputFormat::Json {
+                    print_json(&serde_json::json!({
+                        "ok": true,
+                        "path": config_path.display().to_string(),
+                    }));
+                } else {
+                    print_ok_table(&format!("created {}", config_path.display()));
+                }
+                0
+            }
+            Err(e) => print_error(format, &e),
         };
     }
 
@@ -430,26 +525,60 @@ fn run(cli: Cli) -> i32 {
     }
 }
 
+fn json_value<T: serde::Serialize>(v: &T) -> Result<serde_json::Value, VpnSwitchError> {
+    serde_json::to_value(v).map_err(|e| {
+        VpnSwitchError::new(
+            vpn_switch_core::ErrorKind::Generic,
+            format!("json serialize: {e}"),
+        )
+    })
+}
+
+fn ok_ack(
+    format: OutputFormat,
+    message: String,
+    extra: serde_json::Value,
+) -> Result<Output, VpnSwitchError> {
+    if format == OutputFormat::Json {
+        let mut obj = serde_json::json!({ "ok": true, "message": message });
+        if let Some(map) = obj.as_object_mut() {
+            if let Some(extra_map) = extra.as_object() {
+                for (k, v) in extra_map {
+                    map.insert(k.clone(), v.clone());
+                }
+            }
+        }
+        Ok(Output::Json(obj))
+    } else {
+        Ok(Output::Text(message))
+    }
+}
+
+fn read_password_stdin() -> Result<String, VpnSwitchError> {
+    let mut buf = String::new();
+    io::stdin().read_to_string(&mut buf).map_err(|e| {
+        VpnSwitchError::new(
+            vpn_switch_core::ErrorKind::Generic,
+            format!("read password from stdin: {e}"),
+        )
+    })?;
+    let pass = buf.lines().next().unwrap_or("").to_string();
+    if pass.is_empty() {
+        return Err(VpnSwitchError::validation("empty password on stdin"));
+    }
+    Ok(pass)
+}
+
 enum Output {
     Json(serde_json::Value),
     Text(String),
     Silent,
 }
 
-fn dispatch(
-    service: &Service,
-    cli: &Cli,
-) -> Result<Output, vpn_switch_core::VpnSwitchError> {
+fn dispatch(service: &Service, cli: &Cli) -> Result<Output, vpn_switch_core::VpnSwitchError> {
     match &cli.command {
         Commands::Config { action } => match action {
-            ConfigCmd::Path => {
-                let path = service.config_path().display().to_string();
-                if cli.format.output() == OutputFormat::Json {
-                    Ok(Output::Json(serde_json::json!({ "path": path })))
-                } else {
-                    Ok(Output::Text(path))
-                }
-            }
+            ConfigCmd::Path | ConfigCmd::Init { .. } => unreachable!("handled in run()"),
             ConfigCmd::Validate => {
                 service.validate_config()?;
                 if cli.format.output() == OutputFormat::Json {
@@ -461,12 +590,20 @@ fn dispatch(
         },
         Commands::Doctor => {
             let report = service.doctor()?;
-            Ok(Output::Json(serde_json::to_value(report).unwrap()))
+            if cli.format.output() == OutputFormat::Json {
+                Ok(Output::Json(json_value(&report)?))
+            } else {
+                Ok(Output::Text(table::doctor(&report)))
+            }
         }
         Commands::Vpn { action } => match action {
             VpnCmd::List => {
                 let list = service.vpn_list()?;
-                Ok(Output::Json(serde_json::json!({ "vpns": list })))
+                if cli.format.output() == OutputFormat::Json {
+                    Ok(Output::Json(serde_json::json!({ "vpns": list })))
+                } else {
+                    Ok(Output::Text(table::vpn_list(&list)))
+                }
             }
             VpnCmd::Status { watch } => {
                 if *watch {
@@ -474,7 +611,15 @@ fn dispatch(
                         let list = service.vpn_status(None)?;
                         let value = serde_json::json!({ "vpns": list });
                         if cli.format.output() == OutputFormat::Json {
-                            println!("{}", serde_json::to_string(&value).unwrap());
+                            println!(
+                                "{}",
+                                serde_json::to_string(&value).map_err(|e| {
+                                    VpnSwitchError::new(
+                                        vpn_switch_core::ErrorKind::Generic,
+                                        format!("json serialize: {e}"),
+                                    )
+                                })?
+                            );
                         } else {
                             for v in &list {
                                 println!(
@@ -490,19 +635,31 @@ fn dispatch(
                     }
                 }
                 let list = service.vpn_status(None)?;
-                Ok(Output::Json(serde_json::json!({ "vpns": list })))
+                if cli.format.output() == OutputFormat::Json {
+                    Ok(Output::Json(serde_json::json!({ "vpns": list })))
+                } else {
+                    Ok(Output::Text(table::vpn_status(&list)))
+                }
             }
             VpnCmd::Up { id } => {
                 let status = service.vpn_up(id)?;
-                Ok(Output::Json(serde_json::to_value(status).unwrap()))
+                Ok(Output::Json(json_value(&status)?))
             }
             VpnCmd::Down { id } => {
                 let status = service.vpn_down(id)?;
-                Ok(Output::Json(serde_json::to_value(status).unwrap()))
+                Ok(Output::Json(json_value(&status)?))
             }
             VpnCmd::Sync { source } => {
                 let report = service.vpn_sync((*source).into())?;
-                Ok(Output::Json(serde_json::to_value(report).unwrap()))
+                Ok(Output::Json(json_value(&report)?))
+            }
+            VpnCmd::Rm { id } => {
+                service.vpn_remove(id)?;
+                ok_ack(
+                    cli.format.output(),
+                    format!("removed vpn {id}"),
+                    serde_json::json!({ "id": id }),
+                )
             }
             VpnCmd::Add {
                 id,
@@ -587,19 +744,44 @@ fn dispatch(
                     group,
                     user,
                     password,
+                    password_stdin,
                 } => {
+                    let password = if *password_stdin {
+                        Some(read_password_stdin()?)
+                    } else {
+                        password.clone()
+                    };
                     vpn_ops::secrets_set(
                         service,
                         id,
                         host.clone(),
                         group.clone(),
                         user.clone(),
-                        password.clone(),
+                        password,
                     )?;
+                    ok_ack(
+                        cli.format.output(),
+                        format!("secrets updated for {id}"),
+                        serde_json::json!({ "id": id }),
+                    )
+                }
+                VpnSecretsCmd::Show { id } => {
+                    let info = service.vpn_secrets_show(id)?;
                     if cli.format.output() == OutputFormat::Json {
-                        Ok(Output::Json(serde_json::json!({ "ok": true, "id": id })))
+                        Ok(Output::Json(info))
                     } else {
-                        Ok(Output::Text(format!("secrets updated for {id}")))
+                        Ok(Output::Text(format!(
+                            "id={}\npath={}\nexists={}\nhost={}\ngroup={}\nuser={}\npassword_set={}",
+                            info.get("id").and_then(|v| v.as_str()).unwrap_or(""),
+                            info.get("path").and_then(|v| v.as_str()).unwrap_or(""),
+                            info.get("exists").and_then(|v| v.as_bool()).unwrap_or(false),
+                            info.get("host").and_then(|v| v.as_str()).unwrap_or("-"),
+                            info.get("group").and_then(|v| v.as_str()).unwrap_or("-"),
+                            info.get("user").and_then(|v| v.as_str()).unwrap_or("-"),
+                            info.get("password_set")
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(false),
+                        )))
                     }
                 }
                 VpnSecretsCmd::ImportLegacy { id, from } => {
@@ -618,7 +800,11 @@ fn dispatch(
         Commands::Group { action } => match action {
             GroupCmd::List { vpn_id } => {
                 let groups = service.group_list(vpn_id)?;
-                Ok(Output::Json(serde_json::to_value(groups).unwrap()))
+                if cli.format.output() == OutputFormat::Json {
+                    Ok(Output::Json(json_value(&groups)?))
+                } else {
+                    Ok(Output::Text(table::groups(&groups)))
+                }
             }
             GroupCmd::Add {
                 vpn_id,
@@ -626,19 +812,35 @@ fn dispatch(
                 name,
             } => {
                 service.group_add(vpn_id, group_id, name.as_deref())?;
-                Ok(Output::Silent)
+                ok_ack(
+                    cli.format.output(),
+                    format!("added group {group_id} on {vpn_id}"),
+                    serde_json::json!({ "vpn_id": vpn_id, "group_id": group_id }),
+                )
             }
             GroupCmd::Rm { vpn_id, group_id } => {
                 service.group_remove(vpn_id, group_id)?;
-                Ok(Output::Silent)
+                ok_ack(
+                    cli.format.output(),
+                    format!("removed group {group_id} from {vpn_id}"),
+                    serde_json::json!({ "vpn_id": vpn_id, "group_id": group_id }),
+                )
             }
             GroupCmd::Enable { vpn_id, group_id } => {
                 service.group_set_enabled(vpn_id, group_id, true)?;
-                Ok(Output::Silent)
+                ok_ack(
+                    cli.format.output(),
+                    format!("enabled group {group_id}"),
+                    serde_json::json!({ "vpn_id": vpn_id, "group_id": group_id, "enabled": true }),
+                )
             }
             GroupCmd::Disable { vpn_id, group_id } => {
                 service.group_set_enabled(vpn_id, group_id, false)?;
-                Ok(Output::Silent)
+                ok_ack(
+                    cli.format.output(),
+                    format!("disabled group {group_id}"),
+                    serde_json::json!({ "vpn_id": vpn_id, "group_id": group_id, "enabled": false }),
+                )
             }
             GroupCmd::Rename {
                 vpn_id,
@@ -646,13 +848,21 @@ fn dispatch(
                 name,
             } => {
                 service.group_rename(vpn_id, group_id, name)?;
-                Ok(Output::Silent)
+                ok_ack(
+                    cli.format.output(),
+                    format!("renamed group {group_id}"),
+                    serde_json::json!({ "vpn_id": vpn_id, "group_id": group_id, "name": name }),
+                )
             }
         },
         Commands::Entry { action } => match action {
             EntryCmd::List { vpn_id, group } => {
                 let entries = service.entry_list(vpn_id, group.as_deref())?;
-                Ok(Output::Json(serde_json::to_value(entries).unwrap()))
+                if cli.format.output() == OutputFormat::Json {
+                    Ok(Output::Json(json_value(&entries)?))
+                } else {
+                    Ok(Output::Text(table::entries(&entries)))
+                }
             }
             EntryCmd::Add {
                 vpn_id,
@@ -660,11 +870,18 @@ fn dispatch(
                 ip,
                 cidr,
                 domain,
+                app,
+                r#match,
                 comment,
             } => {
-                let entry = build_entry(ip, cidr, domain, comment)?;
+                let entry = build_entry(ip, cidr, domain, app, r#match.map(Into::into), comment)?;
+                let value = entry.value.clone();
                 service.entry_add(vpn_id, group, entry)?;
-                Ok(Output::Silent)
+                ok_ack(
+                    cli.format.output(),
+                    format!("added entry {value} to {vpn_id}/{group}"),
+                    serde_json::json!({ "vpn_id": vpn_id, "group_id": group, "value": value }),
+                )
             }
             EntryCmd::Rm {
                 vpn_id,
@@ -672,39 +889,139 @@ fn dispatch(
                 ip,
                 cidr,
                 domain,
+                app,
+                r#match: _,
             } => {
-                let (ty, value) = entry_key(ip, cidr, domain)?;
+                let (ty, value) = entry_key(ip, cidr, domain, app)?;
                 service.entry_remove(vpn_id, group, ty, &value)?;
-                Ok(Output::Silent)
+                ok_ack(
+                    cli.format.output(),
+                    format!("removed entry {value} from {vpn_id}/{group}"),
+                    serde_json::json!({ "vpn_id": vpn_id, "group_id": group, "value": value }),
+                )
+            }
+        },
+        Commands::Apps { action } => match action {
+            AppsCmd::Status => {
+                let status = service.apps_status()?;
+                if cli.format.output() == OutputFormat::Json {
+                    Ok(Output::Json(status))
+                } else {
+                    let mut lines = vec!["PID    TARGET   MATCH    VALUE".into(), "-".repeat(48)];
+                    if let Some(arr) = status.get("matched").and_then(|v| v.as_array()) {
+                        for c in arr {
+                            lines.push(format!(
+                                "{:<6} {:<8} {:<8} {}",
+                                c.get("pid").and_then(|v| v.as_u64()).unwrap_or(0),
+                                c.get("target_id").and_then(|v| v.as_str()).unwrap_or("-"),
+                                c.get("matched")
+                                    .and_then(|m| m.get("match_kind"))
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("-"),
+                                c.get("matched")
+                                    .and_then(|m| m.get("value"))
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("-"),
+                            ));
+                        }
+                    }
+                    if lines.len() == 2 {
+                        lines.push("(no matched processes)".into());
+                    }
+                    Ok(Output::Text(lines.join("\n")))
+                }
+            }
+            AppsCmd::Preview { target } => {
+                let plan = service.apps_preview(target.as_deref())?;
+                if cli.format.output() == OutputFormat::Json {
+                    Ok(Output::Json(json_value(&plan)?))
+                } else {
+                    let mut lines = Vec::new();
+                    for w in &plan.warnings {
+                        lines.push(format!("warning: {w}"));
+                    }
+                    for t in &plan.targets {
+                        lines.push(format!(
+                            "## {}  table={}  fwmark={}  pref={}",
+                            t.target_id, t.table, t.fwmark, t.pref
+                        ));
+                        for a in &t.apps {
+                            lines.push(format!("  app {:?} {}", a.match_kind, a.value));
+                        }
+                        for c in &t.commands {
+                            lines.push(format!("  $ {}", c.join(" ")));
+                        }
+                    }
+                    if lines.is_empty() {
+                        lines.push("(no app routes)".into());
+                    }
+                    Ok(Output::Text(lines.join("\n")))
+                }
             }
         },
         Commands::Routes { action } => match action {
             RoutesCmd::Preview { vpn } => {
                 let plan = service.routes_preview(vpn.as_deref())?;
-                Ok(Output::Json(serde_json::to_value(plan).unwrap()))
+                let apps = service.apps_preview(vpn.as_deref())?;
+                if cli.format.output() == OutputFormat::Json {
+                    Ok(Output::Json(serde_json::json!({
+                        "destination": plan,
+                        "apps": apps,
+                    })))
+                } else {
+                    let mut text = table::routes_preview(&plan);
+                    if !apps.targets.is_empty() || !apps.warnings.is_empty() {
+                        text.push_str("\n\n# app (cgroup/fwmark) routes\n");
+                        for w in &apps.warnings {
+                            text.push_str(&format!("warning: {w}\n"));
+                        }
+                        for t in &apps.targets {
+                            text.push_str(&format!(
+                                "## {} table={} fwmark={}\n",
+                                t.target_id, t.table, t.fwmark
+                            ));
+                            for c in &t.commands {
+                                text.push_str(&format!("  $ {}\n", c.join(" ")));
+                            }
+                        }
+                    }
+                    Ok(Output::Text(text))
+                }
             }
             RoutesCmd::Apply { vpn } => {
                 let report = service.routes_apply(vpn.as_deref(), cli.dry_run)?;
-                Ok(Output::Json(serde_json::to_value(report).unwrap()))
+                if cli.format.output() == OutputFormat::Json {
+                    Ok(Output::Json(json_value(&report)?))
+                } else {
+                    Ok(Output::Text(table::apply_report(&report)))
+                }
             }
             RoutesCmd::Show { vpn } => {
                 let live = service.routes_show(vpn.as_deref())?;
-                Ok(Output::Json(live))
+                if cli.format.output() == OutputFormat::Json {
+                    Ok(Output::Json(live))
+                } else {
+                    Ok(Output::Text(table::routes_show(&live)))
+                }
             }
             RoutesCmd::Refresh { vpn } => {
                 let report = service.routes_refresh(vpn.as_deref())?;
-                Ok(Output::Json(serde_json::to_value(report).unwrap()))
+                if cli.format.output() == OutputFormat::Json {
+                    Ok(Output::Json(json_value(&report)?))
+                } else {
+                    Ok(Output::Text(table::apply_report(&report)))
+                }
             }
             RoutesCmd::Clear { vpn } => {
                 let report = service.routes_clear(vpn.as_deref())?;
-                Ok(Output::Json(serde_json::to_value(report).unwrap()))
+                if cli.format.output() == OutputFormat::Json {
+                    Ok(Output::Json(json_value(&report)?))
+                } else {
+                    Ok(Output::Text(table::apply_report(&report)))
+                }
             }
         },
-        Commands::Export {
-            output,
-            vpn,
-            group,
-        } => {
+        Commands::Export { output, vpn, group } => {
             let scope = match (vpn.as_deref(), group.as_deref()) {
                 (None, None) => ExportScope::Full,
                 (Some(_), None) => ExportScope::Vpn,
@@ -739,15 +1056,13 @@ fn dispatch(
             input,
             vpn,
             group,
-            merge,
+            merge: _,
             replace,
             strict,
             allow_script_change,
         } => {
             let mode = if *replace {
                 MergeMode::Replace
-            } else if *merge || (!merge && !replace) {
-                MergeMode::Merge
             } else {
                 MergeMode::Merge
             };
@@ -765,7 +1080,7 @@ fn dispatch(
                 *strict,
                 *allow_script_change,
             )?;
-            Ok(Output::Json(serde_json::to_value(report).unwrap()))
+            Ok(Output::Json(json_value(&report)?))
         }
         Commands::Gui => unreachable!(),
     }
@@ -775,12 +1090,25 @@ fn build_entry(
     ip: &Option<String>,
     cidr: &Option<String>,
     domain: &Option<String>,
+    app: &Option<String>,
+    app_match: Option<AppMatch>,
     comment: &Option<String>,
 ) -> Result<Entry, vpn_switch_core::VpnSwitchError> {
-    let (entry_type, value) = entry_key(ip, cidr, domain)?;
+    let (entry_type, value) = entry_key(ip, cidr, domain, app)?;
+    if entry_type == EntryType::App && app_match.is_none() {
+        return Err(vpn_switch_core::VpnSwitchError::validation(
+            "--app requires --match binary|path|desktop",
+        ));
+    }
+    if entry_type != EntryType::App && app_match.is_some() {
+        return Err(vpn_switch_core::VpnSwitchError::validation(
+            "--match is only valid with --app",
+        ));
+    }
     Ok(Entry {
         entry_type,
         value,
+        app_match,
         comment: comment.clone(),
     })
 }
@@ -789,13 +1117,15 @@ fn entry_key(
     ip: &Option<String>,
     cidr: &Option<String>,
     domain: &Option<String>,
+    app: &Option<String>,
 ) -> Result<(EntryType, String), vpn_switch_core::VpnSwitchError> {
-    match (ip, cidr, domain) {
-        (Some(v), None, None) => Ok((EntryType::Ip, v.clone())),
-        (None, Some(v), None) => Ok((EntryType::Cidr, v.clone())),
-        (None, None, Some(v)) => Ok((EntryType::Domain, v.clone())),
+    match (ip, cidr, domain, app) {
+        (Some(v), None, None, None) => Ok((EntryType::Ip, v.clone())),
+        (None, Some(v), None, None) => Ok((EntryType::Cidr, v.clone())),
+        (None, None, Some(v), None) => Ok((EntryType::Domain, v.clone())),
+        (None, None, None, Some(v)) => Ok((EntryType::App, v.clone())),
         _ => Err(vpn_switch_core::VpnSwitchError::validation(
-            "exactly one of --ip, --cidr, --domain is required",
+            "exactly one of --ip, --cidr, --domain, --app is required",
         )),
     }
 }

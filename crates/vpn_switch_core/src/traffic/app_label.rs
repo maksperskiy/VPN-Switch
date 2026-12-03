@@ -119,8 +119,7 @@ pub fn parse_desktop(text: &str, path: &Path) -> Option<(String, String)> {
 }
 
 pub fn exec_binary_basename(exec: &str) -> Option<String> {
-    let mut tokens = exec.split_whitespace();
-    while let Some(tok) = tokens.next() {
+    for tok in exec.split_whitespace() {
         if tok.contains('=') && !tok.starts_with('/') {
             // env assignments like FOO=bar
             continue;
@@ -161,8 +160,7 @@ mod tests {
 
     #[test]
     fn parses_ss_users_token() {
-        let (comm, pid) =
-            parse_ss_users(r#"users:(("Telegram",pid=4242,fd=28))"#).expect("users");
+        let (comm, pid) = parse_ss_users(r#"users:(("Telegram",pid=4242,fd=28))"#).expect("users");
         assert_eq!(comm, "Telegram");
         assert_eq!(pid, 4242);
     }
@@ -175,9 +173,11 @@ Name=Telegram Desktop
 Exec=/usr/bin/telegram-desktop -- %u
 Type=Application
 ";
-        let (bin, name) =
-            parse_desktop(text, Path::new("/usr/share/applications/org.telegram.desktop.desktop"))
-                .unwrap();
+        let (bin, name) = parse_desktop(
+            text,
+            Path::new("/usr/share/applications/org.telegram.desktop.desktop"),
+        )
+        .unwrap();
         assert_eq!(bin, "telegram-desktop");
         assert_eq!(name, "Telegram Desktop");
     }
@@ -185,8 +185,7 @@ Type=Application
     #[test]
     fn exec_basename_skips_env() {
         assert_eq!(
-            exec_binary_basename("env MOZ_ENABLE_WAYLAND=1 /usr/lib/firefox/firefox %u")
-                .as_deref(),
+            exec_binary_basename("env MOZ_ENABLE_WAYLAND=1 /usr/lib/firefox/firefox %u").as_deref(),
             Some("firefox")
         );
     }

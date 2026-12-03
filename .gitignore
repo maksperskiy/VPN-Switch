@@ -1,6 +1,9 @@
 # Dot directories at repo root (.cargo, .rustup, .cursor, .claude, .git, …)
 # (.gitignore itself is a file and stays tracked)
 /.*/
+# Keep GitHub Actions tracked (must come after /.*/).
+!/.github/
+!/.github/**/*
 
 # Rust / Cargo
 /target/

@@ -2,11 +2,12 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use crate::config::{validate_config, Config};
+use crate::config::{validate_config, Config, Source};
 use crate::error::VpnSwitchResult;
 use crate::priv_runner::discover_helper_path;
 use crate::process::CommandRunner;
 use crate::routing::{build_plan, collect_domain_entries, resolve_domains};
+use crate::secrets::{secrets_path, secrets_read};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct DoctorReport {
@@ -21,14 +22,18 @@ pub struct DoctorCheck {
     pub detail: String,
 }
 
-pub fn run_doctor(config: &Config, runner: &dyn CommandRunner) -> VpnSwitchResult<DoctorReport> {
+pub fn run_doctor(
+    config: &Config,
+    config_path: &Path,
+    runner: &dyn CommandRunner,
+) -> VpnSwitchResult<DoctorReport> {
     let mut checks = Vec::new();
 
     match validate_config(config) {
         Ok(()) => checks.push(DoctorCheck {
             id: "config".into(),
             ok: true,
-            detail: "config ok".into(),
+            detail: format!("config ok ({})", config_path.display()),
         }),
         Err(e) => checks.push(DoctorCheck {
             id: "config".into(),
@@ -39,10 +44,24 @@ pub fn run_doctor(config: &Config, runner: &dyn CommandRunner) -> VpnSwitchResul
 
     checks.push(bin_check(runner, "nmcli"));
     checks.push(bin_check(runner, "ip"));
+    checks.push(bin_check(runner, "nft"));
     checks.push(bin_check(runner, "pkexec"));
+    checks.push(cgroup_v2_check());
+    checks.push(appsd_check());
 
     let helper = discover_helper_path();
     checks.push(helper_check(&helper));
+    checks.push(polkit_policy_check());
+
+    for vpn in &config.vpns {
+        if vpn.source != Source::CiscoAnyconnect {
+            continue;
+        }
+        if !vpn.enabled {
+            continue;
+        }
+        checks.push(secrets_check(config_path, &vpn.id));
+    }
 
     let domains = collect_domain_entries(config, None);
     let resolved = resolve_domains(&domains).unwrap_or_default();
@@ -88,12 +107,123 @@ pub fn run_doctor(config: &Config, runner: &dyn CommandRunner) -> VpnSwitchResul
         }),
     }
 
-    // Helper presence is soft: apply can still work if user is root / CAP_NET_ADMIN
+    // Helper / pkexec / secrets / appsd are soft: apply can work as root; secrets are advisory.
+    let soft = [
+        "vpn-switch-priv",
+        "pkexec",
+        "polkit_policy",
+        "nft",
+        "cgroup_v2",
+        "vpn-switch-appsd",
+    ];
     let ok = checks
         .iter()
-        .filter(|c| c.id != "vpn-switch-priv" && c.id != "pkexec")
+        .filter(|c| !soft.contains(&c.id.as_str()) && !c.id.starts_with("secrets:"))
         .all(|c| c.ok);
     Ok(DoctorReport { ok, checks })
+}
+
+fn cgroup_v2_check() -> DoctorCheck {
+    let controllers = Path::new("/sys/fs/cgroup/cgroup.controllers");
+    if controllers.exists() {
+        DoctorCheck {
+            id: "cgroup_v2".into(),
+            ok: true,
+            detail: "/sys/fs/cgroup (cgroup v2)".into(),
+        }
+    } else {
+        DoctorCheck {
+            id: "cgroup_v2".into(),
+            ok: false,
+            detail: "cgroup v2 not detected at /sys/fs/cgroup (required for app routing)".into(),
+        }
+    }
+}
+
+fn appsd_check() -> DoctorCheck {
+    match std::process::Command::new("systemctl")
+        .args(["--user", "is-active", "vpn-switch-appsd.service"])
+        .output()
+    {
+        Ok(out) if out.status.success() => DoctorCheck {
+            id: "vpn-switch-appsd".into(),
+            ok: true,
+            detail: "user unit active".into(),
+        },
+        Ok(out) => {
+            let status = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            let detail = if status.is_empty() {
+                "user unit not active — systemctl --user enable --now vpn-switch-appsd".into()
+            } else {
+                format!("user unit status: {status}")
+            };
+            DoctorCheck {
+                id: "vpn-switch-appsd".into(),
+                ok: false,
+                detail,
+            }
+        }
+        Err(_) => DoctorCheck {
+            id: "vpn-switch-appsd".into(),
+            ok: false,
+            detail: "systemctl --user not available".into(),
+        },
+    }
+}
+
+fn secrets_check(config_path: &Path, vpn_id: &str) -> DoctorCheck {
+    let id = format!("secrets:{vpn_id}");
+    let path = secrets_path(config_path, vpn_id);
+    match secrets_read(config_path, vpn_id) {
+        Ok(sec) => {
+            let password_set = sec
+                .password
+                .as_ref()
+                .map(|p| !p.is_empty())
+                .unwrap_or(false);
+            if password_set {
+                DoctorCheck {
+                    id,
+                    ok: true,
+                    detail: format!("password_set=true ({})", path.display()),
+                }
+            } else {
+                DoctorCheck {
+                    id,
+                    ok: false,
+                    detail: format!(
+                        "password_set=false — run: vpn-switch vpn secrets set {vpn_id} --password-stdin"
+                    ),
+                }
+            }
+        }
+        Err(e) => DoctorCheck {
+            id,
+            ok: false,
+            detail: e.message,
+        },
+    }
+}
+
+fn polkit_policy_check() -> DoctorCheck {
+    const CANDIDATES: &[&str] = &[
+        "/usr/share/polkit-1/actions/org.vpn_switch.priv.policy",
+        "/usr/local/share/polkit-1/actions/org.vpn_switch.priv.policy",
+    ];
+    for path in CANDIDATES {
+        if Path::new(path).exists() {
+            return DoctorCheck {
+                id: "polkit_policy".into(),
+                ok: true,
+                detail: (*path).into(),
+            };
+        }
+    }
+    DoctorCheck {
+        id: "polkit_policy".into(),
+        ok: false,
+        detail: "org.vpn_switch.priv.policy not found under /usr/share/polkit-1/actions (install .deb or packaging/polkit)".into(),
+    }
 }
 
 fn helper_check(path: &Path) -> DoctorCheck {

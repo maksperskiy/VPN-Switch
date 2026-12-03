@@ -6,6 +6,7 @@ fn entry(entry_type: EntryType, value: &str) -> Entry {
     Entry {
         entry_type,
         value: value.to_string(),
+        app_match: None,
         comment: None,
     }
 }
@@ -30,8 +31,8 @@ fn merge_adds_new_entries() {
         entry(EntryType::Domain, "jira.example.com"),
     ];
 
-    let report = merge_group_entries(&mut group, &incoming, MergeMode::Merge, false)
-        .expect("merge");
+    let report =
+        merge_group_entries(&mut group, &incoming, MergeMode::Merge, false).expect("merge");
     assert_eq!(report.added_entries, 2);
     assert_eq!(report.skipped_entries, 1);
     assert_eq!(group.entries.len(), 3);
@@ -44,8 +45,8 @@ fn merge_non_strict_skips_invalid() {
         entry(EntryType::Ip, "not-an-ip"),
         entry(EntryType::Domain, "ok.example.com"),
     ];
-    let report = merge_group_entries(&mut group, &incoming, MergeMode::Merge, false)
-        .expect("merge");
+    let report =
+        merge_group_entries(&mut group, &incoming, MergeMode::Merge, false).expect("merge");
     assert_eq!(report.added_entries, 1);
     assert_eq!(report.skipped_entries, 1);
     assert!(!report.warnings.is_empty());

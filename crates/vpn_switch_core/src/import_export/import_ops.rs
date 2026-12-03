@@ -62,12 +62,12 @@ fn import_text(
     data: &str,
     opts: &ImportOptions<'_>,
 ) -> VpnSwitchResult<ImportReport> {
-    let vpn_id = opts.vpn_id.ok_or_else(|| {
-        VpnSwitchError::validation("text import requires --vpn")
-    })?;
-    let group_id = opts.group_id.ok_or_else(|| {
-        VpnSwitchError::validation("text import requires --group")
-    })?;
+    let vpn_id = opts
+        .vpn_id
+        .ok_or_else(|| VpnSwitchError::validation("text import requires --vpn"))?;
+    let group_id = opts
+        .group_id
+        .ok_or_else(|| VpnSwitchError::validation("text import requires --group"))?;
     let (entries, mut warnings) = parse_text_entries(data, opts.strict)?;
     let backup = maybe_backup(config, opts)?;
     let group = find_group_mut(config, vpn_id, group_id)?;
@@ -86,13 +86,15 @@ fn import_envelope(
     let body = env.vpn_switch_export;
     match body.scope.as_str() {
         "group" => {
-            let group = body.group.ok_or_else(|| {
-                VpnSwitchError::validation("envelope scope=group missing group")
-            })?;
+            let group = body
+                .group
+                .ok_or_else(|| VpnSwitchError::validation("envelope scope=group missing group"))?;
             let vpn_id = opts
                 .vpn_id
                 .or(body.vpn_id.as_deref())
-                .ok_or_else(|| VpnSwitchError::validation("group import needs --vpn or envelope vpn_id"))?
+                .ok_or_else(|| {
+                    VpnSwitchError::validation("group import needs --vpn or envelope vpn_id")
+                })?
                 .to_string();
             let group_id = opts
                 .group_id
@@ -101,9 +103,9 @@ fn import_envelope(
             import_group_object(config, &vpn_id, &group_id, group, opts)
         }
         "vpn" => {
-            let vpn = body.vpn.ok_or_else(|| {
-                VpnSwitchError::validation("envelope scope=vpn missing vpn")
-            })?;
+            let vpn = body
+                .vpn
+                .ok_or_else(|| VpnSwitchError::validation("envelope scope=vpn missing vpn"))?;
             let target_id = opts
                 .vpn_id
                 .map(str::to_string)
@@ -329,24 +331,26 @@ fn maybe_backup(config: &Config, opts: &ImportOptions<'_>) -> VpnSwitchResult<Op
         .parent()
         .unwrap_or_else(|| Path::new("."))
         .join("backups");
-    fs::create_dir_all(&backup_dir).map_err(|e| {
-        VpnSwitchError::new(ErrorKind::Generic, format!("backup dir: {e}"))
-    })?;
+    fs::create_dir_all(&backup_dir)
+        .map_err(|e| VpnSwitchError::new(ErrorKind::Generic, format!("backup dir: {e}")))?;
     let name = format!("config-{}.yaml", backup_timestamp());
     let path = backup_dir.join(&name);
-    let yaml = serde_yaml::to_string(config).map_err(|e| {
-        VpnSwitchError::new(ErrorKind::Generic, format!("backup serialize: {e}"))
-    })?;
-    fs::write(&path, yaml).map_err(|e| {
-        VpnSwitchError::new(ErrorKind::Generic, format!("backup write: {e}"))
-    })?;
+    let yaml = serde_yaml::to_string(config)
+        .map_err(|e| VpnSwitchError::new(ErrorKind::Generic, format!("backup serialize: {e}")))?;
+    fs::write(&path, yaml)
+        .map_err(|e| VpnSwitchError::new(ErrorKind::Generic, format!("backup write: {e}")))?;
     Ok(Some(path.display().to_string()))
 }
 
 fn find_vpn_mut<'a>(config: &'a mut Config, vpn_id: &str) -> VpnSwitchResult<&'a mut Vpn> {
-    config.vpns.iter_mut().find(|v| v.id == vpn_id).ok_or_else(|| {
-        VpnSwitchError::new(ErrorKind::NotFound, format!("vpn '{vpn_id}' not found")).with_vpn(vpn_id)
-    })
+    config
+        .vpns
+        .iter_mut()
+        .find(|v| v.id == vpn_id)
+        .ok_or_else(|| {
+            VpnSwitchError::new(ErrorKind::NotFound, format!("vpn '{vpn_id}' not found"))
+                .with_vpn(vpn_id)
+        })
 }
 
 fn find_group_mut<'a>(
@@ -379,8 +383,16 @@ fn script_paths_change(old: &Config, new: &Config) -> bool {
 }
 
 fn script_changed(old: &Vpn, new: &Vpn) -> bool {
-    let o = old.anyconnect.as_ref().map(|a| a.script.as_str()).unwrap_or("");
-    let n = new.anyconnect.as_ref().map(|a| a.script.as_str()).unwrap_or("");
+    let o = old
+        .anyconnect
+        .as_ref()
+        .map(|a| a.script.as_str())
+        .unwrap_or("");
+    let n = new
+        .anyconnect
+        .as_ref()
+        .map(|a| a.script.as_str())
+        .unwrap_or("");
     o != n && !n.is_empty()
 }
 

@@ -87,6 +87,9 @@ mod tests {
         let mut rev = HashMap::new();
         rev.insert("1.2.3.4".into(), "portal.example.com".into());
         let got = cache.resolve_many(["1.2.3.4".into()], &rev);
-        assert_eq!(got.get("1.2.3.4").map(String::as_str), Some("portal.example.com"));
+        assert_eq!(
+            got.get("1.2.3.4").map(String::as_str),
+            Some("portal.example.com")
+        );
     }
 }

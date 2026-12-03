@@ -22,6 +22,8 @@ pub fn draw_detail(
     reconnect: &mut HashMap<String, VpnReconnectState>,
     dialogs: &mut DialogState,
     cmd: &std::sync::mpsc::Sender<BgCmd>,
+    domain_refreshed_ago: Option<std::time::Duration>,
+    on_domain_refresh: &mut bool,
 ) {
     let Some(v) = selected else {
         ui.centered_and_justified(|ui| {
@@ -40,6 +42,15 @@ pub fn draw_detail(
         {
             dialogs.vpn_settings = crate::dialogs::VpnSettingsForm::load_from(v);
             dialogs.show_vpn_settings = true;
+        }
+        if ui
+            .add_enabled(!busy, egui::Button::new("Удалить").small())
+            .on_hover_text("Убрать VPN из config.yaml (не из NetworkManager)")
+            .clicked()
+        {
+            dialogs.remove_vpn_id = v.id.clone();
+            dialogs.remove_vpn_name = v.name.clone();
+            dialogs.confirm_remove_vpn = true;
         }
     });
     if v.source == Source::CiscoAnyconnect {
@@ -97,14 +108,16 @@ pub fn draw_detail(
 
         if in_flight {
             ui.spinner();
-            ui.label(RichText::new(if reconnecting {
-                "переподключение..."
-            } else if connecting {
-                "подключение... (тумблер - отмена)"
-            } else {
-                "отключение..."
-            })
-            .italics());
+            ui.label(
+                RichText::new(if reconnecting {
+                    "переподключение..."
+                } else if connecting {
+                    "подключение... (тумблер - отмена)"
+                } else {
+                    "отключение..."
+                })
+                .italics(),
+            );
         } else if on {
             ui.label(RichText::new("Подключено").color(STATUS_OK));
         } else {
@@ -130,7 +143,7 @@ pub fn draw_detail(
         ui.add_enabled_ui(!busy && !in_flight, |ui| {
             ui.separator();
             if ui
-                .button("Apply routes")
+                .button("Применить")
                 .on_hover_text(format!("vpn-switch routes apply --vpn {}", v.id))
                 .clicked()
             {
@@ -140,7 +153,7 @@ pub fn draw_detail(
                 });
             }
             if ui
-                .button("Preview")
+                .button("Превью")
                 .on_hover_text(format!("vpn-switch routes preview --vpn {}", v.id))
                 .clicked()
             {
@@ -150,7 +163,17 @@ pub fn draw_detail(
                 dialogs.show_preview = true;
             }
             if ui
-                .button("Clear routes")
+                .button("Обновить домены")
+                .on_hover_text(format!("vpn-switch routes refresh --vpn {}", v.id))
+                .clicked()
+            {
+                *on_domain_refresh = true;
+                let _ = cmd.send(BgCmd::RoutesRefresh {
+                    vpn: Some(v.id.clone()),
+                });
+            }
+            if ui
+                .button("Очистить")
                 .on_hover_text(format!("vpn-switch routes clear --vpn {}", v.id))
                 .clicked()
             {
@@ -158,6 +181,21 @@ pub fn draw_detail(
             }
         });
     });
+    if let Some(ago) = domain_refreshed_ago {
+        let secs = ago.as_secs();
+        let stamp = if secs < 60 {
+            format!("{secs} с назад")
+        } else if secs < 3600 {
+            format!("{} мин назад", secs / 60)
+        } else {
+            format!("{} ч назад", secs / 3600)
+        };
+        ui.label(
+            RichText::new(format!("Домены обновлены: {stamp}"))
+                .small()
+                .weak(),
+        );
+    }
 
     ui.add_space(8.0);
     ui.separator();
@@ -167,7 +205,11 @@ pub fn draw_detail(
             if ui.button("Добавить группу").clicked() {
                 dialogs.show_add_group = true;
             }
-            if ui.button("Import").on_hover_text("импорт в выбранный VPN/группу").clicked() {
+            if ui
+                .button("Import")
+                .on_hover_text("импорт в выбранный VPN/группу")
+                .clicked()
+            {
                 if let Some(path) = rfd::FileDialog::new()
                     .add_filter("yaml/json/text", &["yaml", "yml", "json", "txt"])
                     .pick_file()
@@ -254,7 +296,12 @@ pub fn draw_detail(
                             ui.end_row();
                             for e in &g.entries {
                                 ui.monospace(entry_type_label(e.entry_type));
-                                ui.monospace(&e.value);
+                                let value = if let Some(m) = e.app_match {
+                                    format!("{m:?} {}", e.value)
+                                } else {
+                                    e.value.clone()
+                                };
+                                ui.monospace(value);
                                 ui.label(e.comment.as_deref().unwrap_or("-"));
                                 if ui
                                     .add_enabled(!busy, egui::Button::new("Удалить").fill(DANGER))
@@ -339,5 +386,6 @@ fn entry_type_label(t: EntryType) -> &'static str {
         EntryType::Ip => "ip",
         EntryType::Cidr => "cidr",
         EntryType::Domain => "domain",
+        EntryType::App => "app",
     }
 }

@@ -64,7 +64,12 @@ pub fn pick_iface_for_uplink(
     up: &Uplink,
     link_up: &HashMap<String, bool>,
 ) -> Option<(String, bool)> {
-    if let Some(name) = up.iface.as_ref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+    if let Some(name) = up
+        .iface
+        .as_ref()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+    {
         let is_up = link_up.get(name).copied().unwrap_or(false);
         return Some((name.to_string(), is_up));
     }
@@ -113,7 +118,10 @@ pub fn parse_gateway(route_show_dev: &str) -> Option<String> {
     None
 }
 
-pub fn live_uplinks(runner: &dyn CommandRunner, config: &Config) -> VpnSwitchResult<Vec<UplinkLive>> {
+pub fn live_uplinks(
+    runner: &dyn CommandRunner,
+    config: &Config,
+) -> VpnSwitchResult<Vec<UplinkLive>> {
     let links = list_link_operstate(runner)?;
     let preferred = resolve_preferred_default(config, &links);
     let mut out = Vec::new();
@@ -204,7 +212,11 @@ pub fn resolve_underlay_iface(
         UnderlayPref::Auto => None,
     };
     if let Some(kind) = want_kind {
-        for up in config.uplinks.iter().filter(|u| u.enabled && u.kind == kind) {
+        for up in config
+            .uplinks
+            .iter()
+            .filter(|u| u.enabled && u.kind == kind)
+        {
             if let Some((iface, true)) = pick_iface_for_uplink(up, link_up) {
                 return Some((up.id.clone(), iface));
             }
@@ -311,9 +323,7 @@ pub fn ensure_default_uplinks(config: &mut Config) {
 pub fn iface_matches_kind_strict(iface: &str, kind: UplinkKind) -> bool {
     let n = iface.to_ascii_lowercase();
     match kind {
-        UplinkKind::Ethernet => {
-            n.starts_with("en") || n.starts_with("eth") || n.starts_with("em")
-        }
+        UplinkKind::Ethernet => n.starts_with("en") || n.starts_with("eth") || n.starts_with("em"),
         UplinkKind::Wifi => n.starts_with("wl") || n.starts_with("wlan"),
     }
 }

@@ -8,9 +8,7 @@ use crate::config::{Source, Vpn};
 use crate::error::{ErrorKind, VpnSwitchError, VpnSwitchResult};
 use crate::path_policy::{validate_script_path, validate_vpn_bin};
 use crate::process::CommandRunner;
-use crate::secrets::{
-    default_vpn_bin, merge_connect_params, secrets_read, AcConnectParams,
-};
+use crate::secrets::{default_vpn_bin, merge_connect_params, secrets_read, AcConnectParams};
 
 use super::traits::{DiscoveredVpn, ProviderStatus, VpnProvider};
 
@@ -50,7 +48,11 @@ impl<'a> AnyConnectProvider<'a> {
             .filter(|s| !s.is_empty())
     }
 
-    fn run_script(&self, vpn: &Vpn, action: &str) -> VpnSwitchResult<crate::process::CommandOutput> {
+    fn run_script(
+        &self,
+        vpn: &Vpn,
+        action: &str,
+    ) -> VpnSwitchResult<crate::process::CommandOutput> {
         let script = Self::script_opt(vpn).ok_or_else(|| {
             VpnSwitchError::validation(format!("vpn '{}': anyconnect.script required", vpn.id))
                 .with_vpn(&vpn.id)
@@ -209,13 +211,7 @@ pub fn parse_anyconnect_status(stdout: &str, stderr: &str) -> ProviderStatus {
         return ProviderStatus::Connecting;
     }
     if lower.contains("error") || lower.contains("failed") {
-        return ProviderStatus::Error(
-            text.lines()
-                .next()
-                .unwrap_or("error")
-                .trim()
-                .to_string(),
-        );
+        return ProviderStatus::Error(text.lines().next().unwrap_or("error").trim().to_string());
     }
     ProviderStatus::Disconnected
 }
@@ -377,14 +373,40 @@ expect {{
     exit 5
   }}
   eof {{
-    puts stderr "unexpected EOF without Connected state"
-    exit 7
+    # vpn -s often exits before printing Connected; caller verifies via status.
   }}
 }}
 catch {{send -- "exit\r"}}
 expect eof
 "#
     )
+}
+
+fn vpn_bin_reports_connected(vpn_bin: &str) -> bool {
+    // Bound hang risk when vpnagentd is wedged ("VPN Service is not available").
+    let output = Command::new("timeout")
+        .args(["15", vpn_bin, "status"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .or_else(|_| {
+            Command::new(vpn_bin)
+                .arg("status")
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .output()
+        });
+    match output {
+        Ok(out) => {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            matches!(
+                parse_anyconnect_status(&stdout, &stderr),
+                ProviderStatus::Connected
+            )
+        }
+        Err(_) => false,
+    }
 }
 
 /// Port of IBS expect connect without putting secrets in the process environment.
@@ -402,9 +424,7 @@ fn connect_with_expect(params: &AcConnectParams) -> VpnSwitchResult<()> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| {
-            VpnSwitchError::new(ErrorKind::Generic, format!("spawn expect: {e}"))
-        })?;
+        .map_err(|e| VpnSwitchError::new(ErrorKind::Generic, format!("spawn expect: {e}")))?;
 
     if let Some(mut stdin) = child.stdin.take() {
         stdin.write_all(script.as_bytes()).map_err(|e| {
@@ -412,9 +432,9 @@ fn connect_with_expect(params: &AcConnectParams) -> VpnSwitchResult<()> {
         })?;
     }
 
-    let output = child.wait_with_output().map_err(|e| {
-        VpnSwitchError::new(ErrorKind::Generic, format!("expect wait: {e}"))
-    })?;
+    let output = child
+        .wait_with_output()
+        .map_err(|e| VpnSwitchError::new(ErrorKind::Generic, format!("expect wait: {e}")))?;
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     if !output.status.success() {
@@ -428,15 +448,15 @@ fn connect_with_expect(params: &AcConnectParams) -> VpnSwitchResult<()> {
             format!("anyconnect expect failed: {}", msg.trim()),
         ));
     }
-    if !stdout.to_ascii_lowercase().contains("ok: connected")
-        && !stderr.to_ascii_lowercase().contains("ok: connected")
-    {
-        return Err(VpnSwitchError::new(
-            ErrorKind::Generic,
-            "anyconnect expect finished without Connected state",
-        ));
+    let saw_ok = stdout.to_ascii_lowercase().contains("ok: connected")
+        || stderr.to_ascii_lowercase().contains("ok: connected");
+    if saw_ok || vpn_bin_reports_connected(&params.vpn_bin) {
+        return Ok(());
     }
-    Ok(())
+    Err(VpnSwitchError::new(
+        ErrorKind::Generic,
+        "anyconnect expect finished without Connected state",
+    ))
 }
 
 fn connect_with_printf(params: &AcConnectParams) -> VpnSwitchResult<()> {
@@ -456,10 +476,7 @@ fn connect_with_printf(params: &AcConnectParams) -> VpnSwitchResult<()> {
                 .spawn()
         })
         .map_err(|e| {
-            VpnSwitchError::new(
-                ErrorKind::Generic,
-                format!("spawn {}: {e}", params.vpn_bin),
-            )
+            VpnSwitchError::new(ErrorKind::Generic, format!("spawn {}: {e}", params.vpn_bin))
         })?;
 
     let answers = printf_connect_answers(params);
@@ -471,9 +488,9 @@ fn connect_with_printf(params: &AcConnectParams) -> VpnSwitchResult<()> {
         }
     }
 
-    let output = child.wait_with_output().map_err(|e| {
-        VpnSwitchError::new(ErrorKind::Generic, format!("vpn -s wait: {e}"))
-    })?;
+    let output = child
+        .wait_with_output()
+        .map_err(|e| VpnSwitchError::new(ErrorKind::Generic, format!("vpn -s wait: {e}")))?;
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     let text = format!("{stdout}\n{stderr}");
@@ -520,9 +537,7 @@ fn looks_like_cert_trust_prompt(lower: &str) -> bool {
 /// Best-effort kill of AnyConnect posture / hung connect script (bypasses CommandRunner
 /// so unit tests and ScriptedRunner queues are unaffected).
 fn interrupt_hanging_connect(vpn: &Vpn) {
-    let _ = Command::new("pkill")
-        .args(["-f", "aciseposture"])
-        .output();
+    let _ = Command::new("pkill").args(["-f", "aciseposture"]).output();
     if let Some(script) = AnyConnectProvider::script_opt(vpn) {
         let pat = format!("{script} connect");
         let _ = Command::new("pkill").args(["-f", &pat]).output();
@@ -545,9 +560,11 @@ fn map_ac_error(vpn: &Vpn, stderr: &str) -> VpnSwitchError {
     } else {
         ErrorKind::Generic
     };
-    let mut err =
-        VpnSwitchError::new(kind, format!("anyconnect connect failed: {}", stderr.trim()))
-            .with_vpn(&vpn.id);
+    let mut err = VpnSwitchError::new(
+        kind,
+        format!("anyconnect connect failed: {}", stderr.trim()),
+    )
+    .with_vpn(&vpn.id);
     if kind == ErrorKind::ProviderAuth {
         err = err.with_hint("check secrets file / AnyConnect host,user, password");
     }
@@ -556,7 +573,7 @@ fn map_ac_error(vpn: &Vpn, stderr: &str) -> VpnSwitchError {
 
 fn b64_encode(data: &[u8]) -> String {
     const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity((data.len() + 2) / 3 * 4);
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     for chunk in data.chunks(3) {
         let mut n = (chunk[0] as u32) << 16;
         if chunk.len() > 1 {
@@ -621,7 +638,9 @@ mod tests {
         assert!(!script.contains("AC_PASS"));
         assert!(script.contains("binary decode base64"));
         assert!(script.contains("certificate trust prompt rejected"));
-        assert!(script.contains("unexpected EOF without Connected state"));
+        // vpn -s may EOF before printing Connected; caller verifies via status.
+        assert!(script.contains("eof {"));
+        assert!(!script.contains("unexpected EOF without Connected state"));
         assert!(!script.contains(r#"send -- "y\r""#));
     }
 

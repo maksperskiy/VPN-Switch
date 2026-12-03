@@ -1,5 +1,7 @@
 use egui::{Context, RichText, Ui};
-use vpn_switch_core::config::{AnyconnectOpts, Entry, EntryType, Group, Source, UnderlayPref};
+use vpn_switch_core::config::{
+    AnyconnectOpts, AppMatch, Entry, EntryType, Group, Source, UnderlayPref,
+};
 use vpn_switch_core::doctor::DoctorReport;
 use vpn_switch_core::routing::{ApplyReport, RoutingPlanSet};
 use vpn_switch_core::types::{VpnMetaUpdate, VpnView};
@@ -14,6 +16,10 @@ pub struct DialogState {
     pub show_add_group: bool,
     pub show_about: bool,
     pub confirm_clear: bool,
+    pub confirm_apply_all: bool,
+    pub confirm_remove_vpn: bool,
+    pub remove_vpn_id: String,
+    pub remove_vpn_name: String,
     pub show_traffic_route: bool,
     pub show_vpn_settings: bool,
     pub show_add_vpn: bool,
@@ -30,7 +36,9 @@ pub struct DialogState {
     /// When true, `traffic_route_vpn` is an uplink id (lan/wifi).
     pub traffic_route_is_uplink: bool,
     pub traffic_route_ip: String,
-    pub traffic_route_app: String,
+    pub traffic_route_apps: Vec<String>,
+    pub traffic_route_selected_app: String,
+    pub traffic_route_redirect_app: bool,
     pub traffic_route_group: String,
     pub traffic_route_groups: Vec<Group>,
     pub traffic_route_apply: bool,
@@ -56,6 +64,7 @@ pub struct VpnSettingsForm {
     pub ac_password: String,
     pub allow_script_change: bool,
     pub underlay: UnderlayPref,
+    pub form_error: Option<String>,
 }
 
 impl VpnSettingsForm {
@@ -80,6 +89,7 @@ impl VpnSettingsForm {
             ac_password: String::new(),
             allow_script_change: false,
             underlay: v.underlay,
+            form_error: None,
         }
     }
 }
@@ -90,6 +100,7 @@ pub struct VpnAddForm {
     pub id: String,
     pub name: String,
     pub enabled: bool,
+    pub keep_connected: bool,
     pub routing_table: String,
     pub nm_connection: String,
     pub ac_script: String,
@@ -98,6 +109,7 @@ pub struct VpnAddForm {
     pub ac_group: String,
     pub ac_user: String,
     pub ac_password: String,
+    pub form_error: Option<String>,
 }
 
 impl Default for VpnAddForm {
@@ -107,6 +119,7 @@ impl Default for VpnAddForm {
             id: String::new(),
             name: String::new(),
             enabled: true,
+            keep_connected: false,
             routing_table: String::new(),
             nm_connection: String::new(),
             ac_script: String::new(),
@@ -115,6 +128,7 @@ impl Default for VpnAddForm {
             ac_group: String::new(),
             ac_user: String::new(),
             ac_password: String::new(),
+            form_error: None,
         }
     }
 }
@@ -214,16 +228,18 @@ pub fn preview_window(ctx: &Context, state: &mut DialogState) {
             }
             for p in &plan.plans {
                 ui.heading(format!("{} (table {})", p.vpn_id, p.table));
-                ui.label(format!(
-                    "iface: {}",
-                    p.iface.as_deref().unwrap_or("-")
-                ));
+                ui.label(format!("iface: {}", p.iface.as_deref().unwrap_or("-")));
                 for w in &p.warnings {
                     ui.colored_label(egui::Color32::from_rgb(180, 140, 40), w);
                 }
                 for r in &p.routes {
                     ui.monospace(format!("{}  {}  ({})", r.dst, r.via, r.from_entry));
                 }
+                ui.collapsing("ip commands", |ui| {
+                    for cmd in vpn_switch_core::routing::commands_for_apply(p) {
+                        ui.monospace(cmd.join(" "));
+                    }
+                });
                 ui.separator();
             }
         });
@@ -277,6 +293,7 @@ pub fn add_entry_window(ctx: &Context, state: &mut DialogState) -> Option<(Strin
                     Entry {
                         entry_type: state.add_type.to_entry_type(),
                         value: state.add_value.trim().to_string(),
+                        app_match: None,
                         comment: if state.add_comment.trim().is_empty() {
                             None
                         } else {
@@ -305,8 +322,95 @@ pub fn confirm_clear_window(ctx: &Context, state: &mut DialogState) -> bool {
         .show(ctx, |ui| {
             ui.label("Будут удалены только правила vpn-switch для выбранного VPN.");
             ui.horizontal(|ui| {
+                if ui.add(egui::Button::new("Очистить").fill(DANGER)).clicked() {
+                    confirmed = true;
+                }
+                if ui.button("Отмена").clicked() {
+                    cancelled = true;
+                }
+            });
+        });
+    if confirmed || cancelled {
+        open = false;
+    }
+    state.confirm_clear = open;
+    confirmed
+}
+
+/// Confirm removing a VPN from config.yaml.
+pub fn confirm_remove_vpn_window(ctx: &Context, state: &mut DialogState) -> Option<String> {
+    let mut open = state.confirm_remove_vpn;
+    let mut confirmed = false;
+    let mut cancelled = false;
+    let label = if state.remove_vpn_name.is_empty() {
+        state.remove_vpn_id.clone()
+    } else {
+        format!("{} ({})", state.remove_vpn_name, state.remove_vpn_id)
+    };
+    egui::Window::new("Удалить VPN?")
+        .open(&mut open)
+        .collapsible(false)
+        .show(ctx, |ui| {
+            ui.label(format!("Удалить «{label}» из config.yaml?"));
+            ui.label(
+                RichText::new(
+                    "Профиль исчезнет из списка. Secrets-файл тоже будет удалён. \
+Сессия в NetworkManager / AnyConnect не трогается — отключите VPN отдельно при необходимости.",
+                )
+                .small()
+                .weak(),
+            );
+            ui.horizontal(|ui| {
+                if ui.add(egui::Button::new("Удалить").fill(DANGER)).clicked() {
+                    confirmed = true;
+                }
+                if ui.button("Отмена").clicked() {
+                    cancelled = true;
+                }
+            });
+        });
+    if confirmed || cancelled {
+        open = false;
+    }
+    state.confirm_remove_vpn = open;
+    if confirmed {
+        Some(std::mem::take(&mut state.remove_vpn_id))
+    } else {
+        None
+    }
+}
+
+/// Confirm tray "apply all routes".
+pub fn confirm_apply_all_window(ctx: &Context, state: &mut DialogState) -> bool {
+    let mut open = state.confirm_apply_all;
+    let mut confirmed = false;
+    let mut cancelled = false;
+    egui::Window::new("Применить все маршруты?")
+        .open(&mut open)
+        .collapsible(false)
+        .show(ctx, |ui| {
+            ui.label("Будут применены selective routes для всех enabled VPN (нужен pkexec).");
+            if let Some(plan) = &state.preview {
+                ui.separator();
+                ui.label(RichText::new("Краткий preview").strong());
+                for p in plan.plans.iter().take(6) {
+                    ui.label(format!(
+                        "{}: {} маршрутов (table {})",
+                        p.vpn_id,
+                        p.routes.len(),
+                        p.table
+                    ));
+                }
+            } else {
+                ui.label(
+                    RichText::new("Preview ещё не загружен — будет выполнен apply сразу.")
+                        .small()
+                        .weak(),
+                );
+            }
+            ui.horizontal(|ui| {
                 if ui
-                    .add(egui::Button::new("Очистить").fill(DANGER))
+                    .add(egui::Button::new("Применить").fill(ACCENT))
                     .clicked()
                 {
                     confirmed = true;
@@ -319,7 +423,7 @@ pub fn confirm_clear_window(ctx: &Context, state: &mut DialogState) -> bool {
     if confirmed || cancelled {
         open = false;
     }
-    state.confirm_clear = open;
+    state.confirm_apply_all = open;
     confirmed
 }
 
@@ -368,9 +472,9 @@ pub fn traffic_route_window(
     let mut submitted = None;
     let mut cancelled = false;
     let title = if state.traffic_route_is_uplink {
-        "Add route from traffic (uplink)"
+        "Маршрут из трафика (uplink)"
     } else {
-        "Add route from traffic (VPN)"
+        "Маршрут из трафика (VPN)"
     };
     egui::Window::new(title)
         .open(&mut open)
@@ -390,16 +494,55 @@ pub fn traffic_route_window(
                 ui.label("IP");
                 ui.monospace(&state.traffic_route_ip);
             });
-            if !state.traffic_route_app.is_empty() {
-                ui.label(format!("app: {}", state.traffic_route_app));
+            ui.add_space(4.0);
+
+            let has_apps = !state.traffic_route_apps.is_empty();
+            ui.add_enabled_ui(has_apps, |ui| {
+                ui.checkbox(
+                    &mut state.traffic_route_redirect_app,
+                    "Перенаправить всё от этого App",
+                );
+            });
+            if !has_apps {
+                ui.label(
+                    RichText::new("App неизвестен для этого потока")
+                        .small()
+                        .weak(),
+                );
+            } else if state.traffic_route_redirect_app {
+                if state.traffic_route_apps.len() == 1 {
+                    state.traffic_route_selected_app = state.traffic_route_apps[0].clone();
+                    ui.label(format!("App: {}", state.traffic_route_selected_app));
+                } else {
+                    ui.horizontal(|ui| {
+                        ui.label("App");
+                        let apps = state.traffic_route_apps.clone();
+                        if state.traffic_route_selected_app.is_empty() {
+                            state.traffic_route_selected_app =
+                                apps.first().cloned().unwrap_or_default();
+                        }
+                        egui::ComboBox::from_id_salt("traffic_route_app")
+                            .selected_text(&state.traffic_route_selected_app)
+                            .show_ui(ui, |ui| {
+                                for a in &apps {
+                                    ui.selectable_value(
+                                        &mut state.traffic_route_selected_app,
+                                        a.clone(),
+                                        a,
+                                    );
+                                }
+                            });
+                    });
+                }
             }
+
             ui.add_space(4.0);
             if state.traffic_route_groups.is_empty() {
                 ui.label(
                     RichText::new(if state.traffic_route_is_uplink {
-                        "No uplink groups yet - a Default group will be created on save."
+                        "Групп uplink ещё нет — при сохранении создастся Default."
                     } else {
-                        "No groups on VPN - create a group on the VPN tab."
+                        "У VPN нет групп — создайте группу на вкладке VPN."
                     })
                     .weak(),
                 );
@@ -428,42 +571,65 @@ pub fn traffic_route_window(
             ui.checkbox(
                 &mut state.traffic_route_apply,
                 if state.traffic_route_is_uplink {
-                    "Apply uplink routes now"
+                    "Сразу применить uplink-маршруты"
                 } else {
-                    "Apply VPN routes now"
+                    "Сразу применить маршруты VPN"
                 },
             );
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 let group_ok = !state.traffic_route_group.is_empty()
                     || (state.traffic_route_is_uplink && state.traffic_route_groups.is_empty());
-                let can = group_ok && !state.traffic_route_ip.is_empty();
+                let app_ok = !state.traffic_route_redirect_app
+                    || !state.traffic_route_selected_app.trim().is_empty();
+                let can = group_ok && !state.traffic_route_ip.is_empty() && app_ok;
                 if ui
-                    .add_enabled(can, egui::Button::new("Add").fill(ACCENT))
+                    .add_enabled(can, egui::Button::new("Добавить").fill(ACCENT))
                     .clicked()
                 {
-                    let comment = if state.traffic_route_app.is_empty() {
-                        Some("from-traffic".into())
-                    } else {
-                        Some(format!("from-traffic:{}", state.traffic_route_app))
-                    };
                     let group = if state.traffic_route_group.is_empty() {
                         "default".into()
                     } else {
                         state.traffic_route_group.clone()
                     };
-                    submitted = Some((
-                        state.traffic_route_vpn.clone(),
-                        group,
+                    let entry = if state.traffic_route_redirect_app {
+                        let label = state.traffic_route_selected_app.clone();
+                        // Spaced labels are desktop Names; bare tokens match binary basename.
+                        let kind = if label.contains(' ') {
+                            AppMatch::Desktop
+                        } else {
+                            AppMatch::Binary
+                        };
+                        Entry {
+                            entry_type: EntryType::App,
+                            value: label,
+                            app_match: Some(kind),
+                            comment: Some(format!("from-traffic:{}", state.traffic_route_ip)),
+                        }
+                    } else {
+                        let comment = if state.traffic_route_apps.is_empty() {
+                            Some("from-traffic".into())
+                        } else {
+                            Some(format!(
+                                "from-traffic:{}",
+                                state.traffic_route_apps.join(",")
+                            ))
+                        };
                         Entry {
                             entry_type: EntryType::Ip,
                             value: state.traffic_route_ip.clone(),
+                            app_match: None,
                             comment,
-                        },
+                        }
+                    };
+                    submitted = Some((
+                        state.traffic_route_vpn.clone(),
+                        group,
+                        entry,
                         state.traffic_route_apply,
                     ));
                 }
-                if ui.button("Cancel").clicked() {
+                if ui.button("Отмена").clicked() {
                     cancelled = true;
                 }
             });
@@ -515,9 +681,7 @@ pub fn vpn_settings_window(ctx: &Context, state: &mut DialogState) -> Option<Vpn
             );
             ui.horizontal(|ui| {
                 ui.label("routing_table");
-                ui.add(
-                    egui::TextEdit::singleline(&mut form.routing_table).desired_width(80.0),
-                );
+                ui.add(egui::TextEdit::singleline(&mut form.routing_table).desired_width(80.0));
             });
             ui.horizontal(|ui| {
                 ui.label("underlay");
@@ -555,12 +719,19 @@ pub fn vpn_settings_window(ctx: &Context, state: &mut DialogState) -> Option<Vpn
                 None => {}
             }
 
+            if let Some(err) = &form.form_error {
+                ui.colored_label(DANGER, err);
+            }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.add(egui::Button::new("Сохранить").fill(ACCENT)).clicked() {
+                if ui
+                    .add(egui::Button::new("Сохранить").fill(ACCENT))
+                    .clicked()
+                {
                     let table: u32 = match form.routing_table.trim().parse() {
                         Ok(t) => t,
                         Err(_) => {
+                            form.form_error = Some("routing_table: ожидается число".into());
                             return;
                         }
                     };
@@ -569,8 +740,10 @@ pub fn vpn_settings_window(ctx: &Context, state: &mut DialogState) -> Option<Vpn
                         && script_changed
                         && !form.allow_script_change
                     {
+                        form.form_error = Some("подтвердите смену anyconnect.script".into());
                         return;
                     }
+                    form.form_error = None;
                     let password = if form.ac_password.is_empty() {
                         None
                     } else {
@@ -651,7 +824,11 @@ pub fn vpn_add_window(ctx: &Context, state: &mut DialogState) -> Option<VpnAddSa
                 ui.label("имя");
                 ui.text_edit_singleline(&mut form.name);
             });
-            ui.checkbox(&mut form.enabled, "enabled");
+            ui.checkbox(&mut form.enabled, "enabled (в routing plans)");
+            ui.checkbox(
+                &mut form.keep_connected,
+                "Держать подключённым (auto-reconnect в GUI)",
+            );
             ui.horizontal(|ui| {
                 ui.label("routing_table");
                 ui.add(
@@ -683,12 +860,16 @@ pub fn vpn_add_window(ctx: &Context, state: &mut DialogState) -> Option<VpnAddSa
                 }
             }
 
+            if let Some(err) = &form.form_error {
+                ui.colored_label(DANGER, err);
+            }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if ui.add(egui::Button::new("Добавить").fill(ACCENT)).clicked() {
                     let id = form.id.trim().to_string();
                     let name = form.name.trim().to_string();
                     if id.is_empty() || name.is_empty() {
+                        form.form_error = Some("id и имя обязательны".into());
                         return;
                     }
                     let table = if form.routing_table.trim().is_empty() {
@@ -696,16 +877,21 @@ pub fn vpn_add_window(ctx: &Context, state: &mut DialogState) -> Option<VpnAddSa
                     } else {
                         match form.routing_table.trim().parse::<u32>() {
                             Ok(t) => Some(t),
-                            Err(_) => return,
+                            Err(_) => {
+                                form.form_error =
+                                    Some("routing_table: ожидается число или пусто".into());
+                                return;
+                            }
                         }
                     };
+                    form.form_error = None;
                     let request = match form.source {
                         Source::NetworkManager => vpn_switch_core::types::VpnAddRequest {
                             id,
                             name,
                             source: form.source,
                             enabled: form.enabled,
-                            keep_connected: false,
+                            keep_connected: form.keep_connected,
                             routing_table: table,
                             nm_connection: Some(form.nm_connection.clone()),
                             anyconnect: None,
@@ -715,7 +901,7 @@ pub fn vpn_add_window(ctx: &Context, state: &mut DialogState) -> Option<VpnAddSa
                             name,
                             source: form.source,
                             enabled: form.enabled,
-                            keep_connected: false,
+                            keep_connected: form.keep_connected,
                             routing_table: table,
                             nm_connection: None,
                             anyconnect: Some(AnyconnectOpts {
@@ -780,7 +966,11 @@ fn draw_anyconnect_fields(
     });
     ui.horizontal(|ui| {
         ui.label("password");
-        ui.add(egui::TextEdit::singleline(password).password(true).desired_width(200.0));
+        ui.add(
+            egui::TextEdit::singleline(password)
+                .password(true)
+                .desired_width(200.0),
+        );
     });
     ui.label(
         RichText::new("Пароль -> ~/.config/vpn-switch/secrets/<id> (chmod 600), не в yaml.")
@@ -833,20 +1023,29 @@ fn draw_anyconnect_fields(
 }
 
 pub fn doctor_banner(ui: &mut Ui, doctor: Option<&DoctorReport>, open_doctor: &mut bool) {
-    if let Some(d) = doctor {
-        if !d.ok {
-            egui::Frame::NONE
-                .fill(egui::Color32::from_rgb(255, 235, 230))
-                .inner_margin(8.0)
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.colored_label(DANGER, "Диагностика: есть проблемы");
-                        if ui.button("Подробнее").clicked() {
-                            *open_doctor = true;
-                        }
-                    });
-                });
-            ui.add_space(4.0);
-        }
+    let Some(d) = doctor else {
+        return;
+    };
+    if d.ok {
+        ui.horizontal(|ui| {
+            ui.colored_label(ACCENT, "Диагностика: всё в порядке");
+            if ui.small_button("подробнее").clicked() {
+                *open_doctor = true;
+            }
+        });
+        ui.add_space(2.0);
+        return;
     }
+    egui::Frame::NONE
+        .fill(egui::Color32::from_rgb(255, 235, 230))
+        .inner_margin(8.0)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.colored_label(DANGER, "Диагностика: есть проблемы");
+                if ui.button("Подробнее").clicked() {
+                    *open_doctor = true;
+                }
+            });
+        });
+    ui.add_space(4.0);
 }

@@ -1,8 +1,6 @@
 use vpn_switch_core::config::{Source, Vpn};
 use vpn_switch_core::process::ScriptedRunner;
-use vpn_switch_core::providers::{
-    NetworkManagerProvider, ProviderStatus, VpnProvider,
-};
+use vpn_switch_core::providers::{NetworkManagerProvider, ProviderStatus, VpnProvider};
 
 fn sample_vpn() -> Vpn {
     Vpn {
@@ -36,7 +34,9 @@ fn discovers_only_vpn_types() {
     assert_eq!(found.len(), 2);
     assert!(found.iter().any(|d| d.name == "PLONQ vpn"));
     assert!(found.iter().any(|d| d.name == "OtherVPN"));
-    assert!(!found.iter().any(|d| d.name == "tun0" || d.name == "cscotun0"));
+    assert!(!found
+        .iter()
+        .any(|d| d.name == "tun0" || d.name == "cscotun0"));
 }
 
 #[test]
@@ -83,12 +83,12 @@ fn connect_invokes_nmcli_up() {
     nm.connect(&sample_vpn()).unwrap();
     let calls = runner.calls.lock().unwrap();
     assert_eq!(calls[0].0, "nmcli");
-    assert!(calls[0].1.iter().any(|a| a == "never-default" || a == "ipv4.never-default"));
+    assert!(calls[0]
+        .1
+        .iter()
+        .any(|a| a == "never-default" || a == "ipv4.never-default"));
     assert_eq!(calls[1].0, "nmcli");
-    assert_eq!(
-        calls[1].1,
-        vec!["connection", "up", "id", "PLONQ vpn"]
-    );
+    assert_eq!(calls[1].1, vec!["connection", "up", "id", "PLONQ vpn"]);
 }
 
 #[test]

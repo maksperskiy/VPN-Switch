@@ -1,3 +1,14 @@
+//! Desktop GUI for VPN Switch (egui + tray).
+#![allow(
+    dead_code,
+    clippy::too_many_arguments,
+    clippy::collapsible_if,
+    clippy::arc_with_non_send_sync,
+    clippy::let_unit_value,
+    clippy::manual_range_contains,
+    clippy::needless_borrows_for_generic_args
+)]
+
 mod app;
 mod dialogs;
 mod notify_desktop;
@@ -9,10 +20,11 @@ mod ui_list;
 mod ui_traffic;
 mod worker;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use app::VpnSwitchApp;
+use vpn_switch_core::config::init_config;
 use vpn_switch_core::Service;
 
 fn default_config_path() -> PathBuf {
@@ -20,6 +32,25 @@ fn default_config_path() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."))
         .join(".config/vpn-switch/config.yaml")
+}
+
+fn ensure_config(path: &Path) -> Result<(), String> {
+    if path.exists() {
+        return Ok(());
+    }
+    let create = rfd::MessageDialog::new()
+        .set_title("VPN Switch")
+        .set_description(format!(
+            "Конфиг не найден:\n{}\n\nСоздать стартовый config.yaml?",
+            path.display()
+        ))
+        .set_buttons(rfd::MessageButtons::YesNo)
+        .show();
+    if create != rfd::MessageDialogResult::Yes {
+        return Err("config missing; declined bootstrap".into());
+    }
+    init_config(path, false, None).map_err(|e| e.message)?;
+    Ok(())
 }
 
 fn main() -> eframe::Result<()> {
@@ -37,10 +68,19 @@ fn main() -> eframe::Result<()> {
         .map(PathBuf::from)
         .unwrap_or_else(default_config_path);
 
+    if let Err(e) = ensure_config(&config) {
+        eprintln!("failed to prepare config: {e}");
+        eprintln!("hint: vpn-switch config init");
+        std::process::exit(1);
+    }
+
     let service = match Service::load(config) {
         Ok(s) => Arc::new(s),
         Err(e) => {
             eprintln!("failed to load config: {}", e.message);
+            if let Some(hint) = &e.hint {
+                eprintln!("hint: {hint}");
+            }
             std::process::exit(1);
         }
     };

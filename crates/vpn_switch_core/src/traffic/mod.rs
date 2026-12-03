@@ -5,7 +5,7 @@ mod hostname;
 mod sample;
 mod types;
 
-pub use app_label::{exec_binary_basename, parse_desktop, parse_ss_users};
+pub use app_label::{exec_binary_basename, parse_desktop, parse_ss_users, resolve_process};
 pub use attr::{attribute_dst, classify_iface, parse_route_get_dev, LanMedia, PathHop};
 pub use buffer::FlowBuffer;
 pub use hostname::HostnameCache;

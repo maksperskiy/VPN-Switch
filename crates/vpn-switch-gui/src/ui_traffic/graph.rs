@@ -11,11 +11,11 @@ use crate::theme::{ACCENT, STATUS_OFF, STATUS_OK};
 /// Distinct from Ethernet accent so Wi-Fi hops read clearly in the graph.
 const WIFI_HOP: Color32 = Color32::from_rgb(64, 140, 200);
 
-/// DnD payload: a destination IP (and optional app label).
+/// DnD payload: a destination IP and apps seen on that flow.
 #[derive(Debug, Clone)]
 pub struct TrafficDragPayload {
     pub remote_ip: String,
-    pub app: Option<String>,
+    pub apps: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -27,7 +27,7 @@ pub enum DropTarget {
 pub struct TrafficDrop {
     pub target: DropTarget,
     pub remote_ip: String,
-    pub app: Option<String>,
+    pub apps: Vec<String>,
 }
 
 /// Fixed viewport - destinations scroll inside; graph does not grow with N.
@@ -69,10 +69,7 @@ pub fn draw_traffic_graph(
             UplinkKind::Wifi => LanMedia::Wifi,
             UplinkKind::Ethernet => LanMedia::Ethernet,
         };
-        let iface = u
-            .iface
-            .clone()
-            .unwrap_or_else(|| format!("{}?", u.id));
+        let iface = u.iface.clone().unwrap_or_else(|| format!("{}?", u.id));
         let candidate = PathHop::Lan {
             iface: iface.clone(),
             media,
@@ -128,21 +125,21 @@ pub fn draw_traffic_graph(
         p.text(
             Pos2::new(outer.left() + HOST_COL_W * 0.5, top),
             egui::Align2::CENTER_TOP,
-            "PC",
+            "ПК",
             egui::FontId::proportional(11.0),
             STATUS_OFF,
         );
         p.text(
             Pos2::new(outer.left() + HOST_COL_W + HOP_COL_W * 0.5, top),
             egui::Align2::CENTER_TOP,
-            "LAN / Wi-Fi / VPN",
+            "LAN / Wi‑Fi / VPN",
             egui::FontId::proportional(11.0),
             STATUS_OFF,
         );
         p.text(
             Pos2::new(outer.left() + HOST_COL_W + HOP_COL_W + 12.0, top),
             egui::Align2::LEFT_TOP,
-            &format!("Addresses * app ({})", edges.len()),
+            &format!("Адреса · прил. ({})", edges.len()),
             egui::FontId::proportional(11.0),
             STATUS_OFF,
         );
@@ -169,7 +166,7 @@ pub fn draw_traffic_graph(
                         .corner_radius(8.0)
                         .inner_margin(Margin::symmetric(12, 10))
                         .show(ui, |ui| {
-                            ui.label(RichText::new("Host").strong());
+                            ui.label(RichText::new("Хост").strong());
                         });
                     host_center = r.response.rect.center();
                 },
@@ -253,7 +250,7 @@ pub fn draw_traffic_graph(
                                         dropped = Some(TrafficDrop {
                                             target,
                                             remote_ip: p.remote_ip.clone(),
-                                            app: p.app.clone(),
+                                            apps: p.apps.clone(),
                                         });
                                     }
                                 } else {
@@ -306,10 +303,9 @@ pub fn draw_traffic_graph(
                                         .color(STATUS_OFF),
                                 );
                                 for (di, e) in group.iter().enumerate() {
-                                    let app = e.apps.first().cloned();
                                     let payload = TrafficDragPayload {
                                         remote_ip: e.remote_ip.clone(),
-                                        app: app.clone(),
+                                        apps: e.apps.clone(),
                                     };
                                     let id = Id::new(("traffic_dst", &e.remote_ip, hi, di));
                                     let fill = if ui.visuals().dark_mode {
@@ -345,7 +341,9 @@ pub fn draw_traffic_graph(
                                             .response
                                     });
                                     let hovered = ir.response.hovered()
-                                        || ir.response.dnd_hover_payload::<TrafficDragPayload>()
+                                        || ir
+                                            .response
+                                            .dnd_hover_payload::<TrafficDragPayload>()
                                             .is_some();
                                     if hovered {
                                         *hover_remote = Some(e.remote_ip.clone());
@@ -415,9 +413,7 @@ fn resolve_uplink_id(uplinks: &[UplinkView], media: LanMedia, iface: &str) -> Op
         .find(|u| {
             u.enabled
                 && u.kind == kind
-                && (u.iface.as_deref() == Some(iface)
-                    || iface.ends_with('?')
-                    || u.iface.is_none())
+                && (u.iface.as_deref() == Some(iface) || iface.ends_with('?') || u.iface.is_none())
         })
         .or_else(|| uplinks.iter().find(|u| u.enabled && u.kind == kind))
         .map(|u| u.id.clone())

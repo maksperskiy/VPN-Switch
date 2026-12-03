@@ -11,6 +11,10 @@
       "type": "array",
       "items": { "$ref": "#/$defs/vpn" }
     },
+    "uplinks": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/uplink" }
+    },
     "settings": { "$ref": "#/$defs/settings" }
   },
   "$defs": {
@@ -30,9 +34,36 @@
           "enum": ["networkmanager", "cisco_anyconnect"]
         },
         "enabled": { "type": "boolean", "default": true },
+        "keep_connected": {
+          "type": "boolean",
+          "default": false,
+          "description": "GUI auto-reconnect while tray app runs"
+        },
         "nm_connection": { "type": "string" },
         "anyconnect": { "$ref": "#/$defs/anyconnect" },
+        "underlay": {
+          "type": "string",
+          "enum": ["auto", "lan", "wifi"],
+          "default": "auto"
+        },
         "routing_table": { "type": "integer", "minimum": 1, "maximum": 252 },
+        "groups": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/group" }
+        }
+      }
+    },
+    "uplink": {
+      "type": "object",
+      "required": ["id", "name", "kind", "routing_table"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string", "minLength": 1 },
+        "kind": { "type": "string", "enum": ["ethernet", "wifi"] },
+        "iface": { "type": "string" },
+        "routing_table": { "type": "integer", "minimum": 1, "maximum": 252 },
+        "enabled": { "type": "boolean", "default": true },
         "groups": {
           "type": "array",
           "items": { "$ref": "#/$defs/group" }
@@ -41,10 +72,12 @@
     },
     "anyconnect": {
       "type": "object",
-      "required": ["script"],
       "additionalProperties": false,
       "properties": {
-        "script": { "type": "string", "minLength": 1 },
+        "script": {
+          "type": "string",
+          "description": "Empty/omit → built-in expect/printf driver"
+        },
         "vpn_bin": { "type": "string" },
         "host": { "type": "string" },
         "group": { "type": "string" },
@@ -89,7 +122,18 @@
           "maxItems": 2,
           "items": { "type": "integer" },
           "default": [100, 199]
-        }
+        },
+        "default_uplink": { "type": "string", "default": "auto" },
+        "uplink_table_range": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "integer" },
+          "default": [50, 79]
+        },
+        "reconnect_confirm_polls": { "type": "integer", "minimum": 1, "default": 3 },
+        "reconnect_backoff_start_sec": { "type": "integer", "minimum": 1, "default": 5 },
+        "reconnect_backoff_cap_sec": { "type": "integer", "minimum": 1, "default": 300 }
       }
     }
   }

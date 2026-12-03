@@ -17,7 +17,12 @@ pub fn parse_text_entries(data: &str, strict: bool) -> VpnSwitchResult<(Vec<Entr
         match validate_entry(&entry) {
             Ok(()) => entries.push(entry),
             Err(e) => {
-                let msg = format!("line {}: skipped invalid: {} ({})", idx + 1, line, e.message);
+                let msg = format!(
+                    "line {}: skipped invalid: {} ({})",
+                    idx + 1,
+                    line,
+                    e.message
+                );
                 if strict {
                     return Err(VpnSwitchError::validation(msg));
                 }
@@ -45,18 +50,21 @@ fn classify_text_line(line: &str) -> Entry {
         Entry {
             entry_type: EntryType::Cidr,
             value: line.to_string(),
+            app_match: None,
             comment: None,
         }
     } else if IpAddr::from_str(line).is_ok() {
         Entry {
             entry_type: EntryType::Ip,
             value: line.to_string(),
+            app_match: None,
             comment: None,
         }
     } else {
         Entry {
             entry_type: EntryType::Domain,
             value: line.to_string(),
+            app_match: None,
             comment: None,
         }
     }

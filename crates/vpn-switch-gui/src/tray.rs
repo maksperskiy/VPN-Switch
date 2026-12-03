@@ -30,9 +30,8 @@ pub struct TrayController {
 
 impl TrayController {
     pub fn spawn(action_tx: Sender<TrayAction>) -> Result<Self, String> {
-        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            spawn_linux_tray(action_tx)
-        })) {
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| spawn_linux_tray(action_tx)))
+        {
             Ok(result) => result,
             Err(_) => Err("tray init panicked (GTK not ready)".into()),
         }
@@ -149,9 +148,7 @@ fn apply_vpn_update(st: &mut TrayGtkState, vpns: &[VpnView]) {
         .filter(|v| v.status == VpnConnStatus::Connected)
         .count();
     let has_err = vpns.iter().any(|v| v.status == VpnConnStatus::Error);
-    let reconnecting = vpns
-        .iter()
-        .any(|v| v.status == VpnConnStatus::Connecting);
+    let reconnecting = vpns.iter().any(|v| v.status == VpnConnStatus::Connecting);
     let tip = if reconnecting {
         format!("VPN Switch: {connected} connected · reconnecting…")
     } else {

@@ -5,12 +5,13 @@ members = [
     "crates/vpn-switch",
     "crates/vpn-switch-gui",
     "crates/vpn-switch-priv",
+    "crates/vpn-switch-appsd",
 ]
 
 [workspace.package]
 edition = "2021"
 license = "MIT"
-version = "0.2.1"
+version = "0.3.0"
 
 [workspace.dependencies]
 vpn_switch_core = { path = "crates/vpn_switch_core" }

@@ -12,7 +12,15 @@ uplinks:
     kind: wifi
     routing_table: 51
     enabled: true
-    groups: []
+    groups:
+      - id: apps
+        name: Apps via Wi-Fi
+        enabled: true
+        entries:
+          # All traffic from matched apps → wifi table (needs vpn-switch-appsd).
+          - type: app
+            match: desktop
+            value: "Cursor"
 vpns:
   - id: office
     name: Office VPN
@@ -54,6 +62,12 @@ vpns:
           - type: ip
             value: "192.168.10.5"
             comment: "example host"
+          - type: app
+            match: binary
+            value: slack
+          - type: app
+            match: path
+            value: /usr/bin/firefox
 settings:
   domain_refresh_sec: 300
   strip_vpn_default_route: true

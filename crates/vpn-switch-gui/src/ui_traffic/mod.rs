@@ -82,17 +82,17 @@ pub enum TrafficAction {
     EnsureGroups(String),
     /// Prefetch groups for an uplink (lan/wifi).
     EnsureUplinkGroups(String),
-    /// Open confirm: add IP to VPN group.
+    /// Open confirm: add IP (or app) to VPN group.
     RouteToVpn {
         vpn_id: String,
         remote_ip: String,
-        app: Option<String>,
+        apps: Vec<String>,
     },
-    /// Open confirm: add IP to uplink (LAN/Wi-Fi) group.
+    /// Open confirm: add IP (or app) to uplink (LAN/Wi-Fi) group.
     RouteToUplink {
         uplink_id: String,
         remote_ip: String,
-        app: Option<String>,
+        apps: Vec<String>,
     },
 }
 
@@ -112,11 +112,19 @@ pub fn draw_traffic_tab(
         ui.label(RichText::new("куда ходит ПК").weak());
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if state.paused {
-                if ui.button("> poll").clicked() {
+                if ui
+                    .button("Опрос")
+                    .on_hover_text("Возобновить опрос")
+                    .clicked()
+                {
                     state.paused = false;
                 }
             } else {
-                if ui.button("|| pause").clicked() {
+                if ui
+                    .button("Пауза")
+                    .on_hover_text("Приостановить опрос")
+                    .clicked()
+                {
                     state.paused = true;
                 }
                 if sampling {
@@ -161,7 +169,7 @@ pub fn draw_traffic_tab(
 
     ui.label(
         RichText::new(
-            "Drag destination onto LAN / Wi-Fi / VPN card, pick group, add route.",
+            "Перетащите адрес на карточку LAN / Wi‑Fi / VPN, выберите группу и добавьте маршрут.",
         )
         .small()
         .weak(),
@@ -194,7 +202,10 @@ pub fn draw_traffic_tab(
         }
     }
     for v in vpns {
-        if matches!(v.status, VpnConnStatus::Connected | VpnConnStatus::Connecting) {
+        if matches!(
+            v.status,
+            VpnConnStatus::Connected | VpnConnStatus::Connecting
+        ) {
             actions.push(TrafficAction::EnsureGroups(v.id.clone()));
         }
     }
@@ -217,7 +228,7 @@ pub fn draw_traffic_tab(
         .id_salt("traffic_tab_scroll")
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.heading("Destinations");
+                ui.heading("Назначения");
                 ui.label(
                     RichText::new(format!("{} / {}", edges.len(), snap.edges.len()))
                         .small()
@@ -233,8 +244,8 @@ pub fn draw_traffic_tab(
                     sort_header(ui, state, SortColumn::Ip, "адрес");
                     sort_header(ui, state, SortColumn::Hostname, "домен");
                     sort_header(ui, state, SortColumn::Hop, "путь");
-                    sort_header(ui, state, SortColumn::App, "app");
-                    sort_header(ui, state, SortColumn::Flows, "flows");
+                    sort_header(ui, state, SortColumn::App, "прил.");
+                    sort_header(ui, state, SortColumn::Flows, "потоки");
                     sort_header(ui, state, SortColumn::Ports, "порты");
                     ui.end_row();
                     for e in &edges {
@@ -254,7 +265,14 @@ pub fn draw_traffic_tab(
                         if e.apps.is_empty() {
                             ui.label(RichText::new("?").color(STATUS_OFF));
                         } else {
-                            ui.label(e.apps.iter().take(3).cloned().collect::<Vec<_>>().join(", "));
+                            ui.label(
+                                e.apps
+                                    .iter()
+                                    .take(3)
+                                    .cloned()
+                                    .collect::<Vec<_>>()
+                                    .join(", "),
+                            );
                         }
                         ui.label(format!("x{}", e.flow_count));
                         if e.ports.is_empty() {
@@ -272,7 +290,7 @@ pub fn draw_traffic_tab(
             ui.separator();
             ui.heading("Граф");
             ui.label(
-                RichText::new("Drag address cards onto LAN / Wi-Fi / VPN hops.")
+                RichText::new("Перетащите карточки адресов на hops LAN / Wi‑Fi / VPN.")
                     .small()
                     .weak(),
             );
@@ -287,7 +305,7 @@ pub fn draw_traffic_tab(
                         actions.push(TrafficAction::RouteToVpn {
                             vpn_id,
                             remote_ip: drop.remote_ip,
-                            app: drop.app,
+                            apps: drop.apps,
                         });
                     }
                     graph::DropTarget::Uplink(uplink_id) => {
@@ -295,7 +313,7 @@ pub fn draw_traffic_tab(
                         actions.push(TrafficAction::RouteToUplink {
                             uplink_id,
                             remote_ip: drop.remote_ip,
-                            app: drop.app,
+                            apps: drop.apps,
                         });
                     }
                 }
@@ -367,11 +385,7 @@ fn filter_edges<'a>(edges: &'a [TrafficEdge], state: &TrafficUiState) -> Vec<&'a
                 .map(|p| p.to_string())
                 .collect::<Vec<_>>()
                 .join(" ");
-            let host = e
-                .hostname
-                .as_deref()
-                .unwrap_or("")
-                .to_ascii_lowercase();
+            let host = e.hostname.as_deref().unwrap_or("").to_ascii_lowercase();
             e.remote_ip.to_ascii_lowercase().contains(&q)
                 || host.contains(&q)
                 || hop.contains(&q)
@@ -384,8 +398,9 @@ fn filter_edges<'a>(edges: &'a [TrafficEdge], state: &TrafficUiState) -> Vec<&'a
 fn sort_edges(edges: &mut [&TrafficEdge], col: SortColumn, dir: SortDir) {
     edges.sort_by(|a, b| {
         let ord = match col {
-            SortColumn::Ip => cmp_ip(&a.remote_ip, &b.remote_ip)
-                .then_with(|| a.remote_ip.cmp(&b.remote_ip)),
+            SortColumn::Ip => {
+                cmp_ip(&a.remote_ip, &b.remote_ip).then_with(|| a.remote_ip.cmp(&b.remote_ip))
+            }
             SortColumn::Hostname => a
                 .hostname
                 .as_deref()

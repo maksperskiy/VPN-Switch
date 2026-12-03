@@ -16,19 +16,22 @@
 export CARGO_HOME="$PWD/.cargo" RUSTUP_HOME="$PWD/.rustup"
 export PATH="$CARGO_HOME/bin:$PATH"
 
-cargo test -p vpn_switch_core
-cargo build -p vpn-switch -p vpn-switch-gui -p vpn-switch-priv
+make test          # cargo test -p vpn_switch_core
+make clippy        # -D warnings
+cargo build -p vpn-switch -p vpn-switch-gui -p vpn-switch-priv -p vpn-switch-appsd
+# CI: .github/workflows/ci.yml (fmt, clippy, test, release build)
 ```
 
 ## Privileged helper (Phase 4)
 
-`routes apply` / sanitizer вызывают `ip`. При `permission denied` core поднимает:
+`routes apply` / sanitizer / app marks вызывают `ip` / `cgroup` / `apps`. При `permission denied` core поднимает:
 
 ```text
 pkexec vpn-switch-priv -- ip route replace …
+pkexec vpn-switch-priv -- apps ensure wifi 51 30259 9051
 ```
 
-Helper **повторно валидирует** argv по whitelist (только `ip route|rule` нужных форм). Не произвольный shell.
+Helper **повторно валидирует** argv по whitelist (`ip`, `cgroup`, `apps`). Не произвольный shell.
 
 Установка:
 
@@ -49,9 +52,12 @@ export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
 
 cargo run -p vpn-switch -- doctor --format json
 
-# GUI (иконка в трее). Конфиг по умолчанию: ~/.config/vpn-switch/config.yaml
-mkdir -p ~/.config/vpn-switch
-cp -n examples/config.example.yaml ~/.config/vpn-switch/config.yaml
+# First-run: create starter config (empty VPN list + default uplinks)
+cargo run -p vpn-switch -- config init
+# or copy the full example:
+# vpn-switch config init --from-example examples/config.example.yaml
+
+# GUI (иконка в трее). При отсутствии конфига GUI предложит создать стартовый.
 cargo run -p vpn-switch-gui
 # или готовый бинарник:
 # cargo build -p vpn-switch-gui
@@ -66,15 +72,32 @@ cargo run -p vpn-switch-gui
 
 **Настройки VPN:** кнопка «Настройки» на карточке VPN (в т.ч. underlay LAN/Wi‑Fi).
 
-**LAN / Wi‑Fi:** в конфиге `uplinks` + `settings.default_uplink`. В GUI — блок Uplink (Default / Apply uplink routes). При падении iface — автоfailover default и underlay. Трафик: фильтр Wi‑Fi, hops LAN vs Wi‑Fi. Apps→uplink — позже (fwmark).
+**LAN / Wi‑Fi:** в конфиге `uplinks` + `settings.default_uplink`. В GUI — блок Uplink (Default / Apply uplink routes). При падении iface — автоfailover default и underlay. Трафик: фильтр Wi‑Fi, hops LAN vs Wi‑Fi.
 
-Конфиг: `~/.config/vpn-switch/config.yaml` ← `examples/config.example.yaml`.
+**Apps (по имени приложения):** entry `type: app` + `match: binary|path|desktop` в группе VPN или uplink. Маркировка через cgroup v2 + nft fwmark + `ip rule` (daemon `vpn-switch-appsd`). Новые IP процесса подхватываются автоматически. В Traffic DnD — галочка «Перенаправить всё от этого App».
+
+```bash
+systemctl --user enable --now vpn-switch-appsd
+vpn-switch entry add office --group apps --app Cursor --match desktop
+vpn-switch apps status --format json
+vpn-switch routes apply --format json
+```
+
+Конфиг: `~/.config/vpn-switch/config.yaml` (`vpn-switch config init` или `examples/config.example.yaml`).
+
+### Как добавить новый VPN source
+
+1. Вариант в `crates/vpn_switch_core/src/config/model.rs` → `Source`.
+2. Реализация `VpnProvider` в `crates/vpn_switch_core/src/providers/`.
+3. Регистрация в `providers/registry.rs` → `provider_for`.
+4. Валидация / `vpn sync` / CLI `parse_source` / GUI picker (`dialogs.rs`).
+5. Строка source в README / AGENTS.md.
 
 **Передача коллеге (.deb):** собирай через Docker (иначе на старых ПК будет `GLIBC_2.xx not found`):
 
 ```bash
 ./packaging/deb/build-deb.sh --docker   # Ubuntu 20.04 / glibc 2.31 → 20.04+
-sudo apt install ./dist/vpn-switch_0.2.1-1_amd64.deb
+sudo apt install ./dist/vpn-switch_0.3.0-1_amd64.deb
 ```
 
 Подробности: [packaging/deb/README.md](packaging/deb/README.md).
@@ -88,7 +111,9 @@ crates/vpn_switch_core    # Service, providers, routing, whitelist
 crates/vpn-switch         # CLI
 crates/vpn-switch-gui     # egui + tray
 crates/vpn-switch-priv    # pkexec whitelist helper
+crates/vpn-switch-appsd   # user daemon: app → cgroup/fwmark
 packaging/polkit          # polkit (dev /usr/local)
+packaging/systemd         # vpn-switch-appsd.service
 packaging/deb             # .deb stage + build-deb.sh
 AGENTS.md                 # agent CLI playbook
 ```

@@ -1,3 +1,12 @@
+vpn-switch (0.3.0-1) unstable; urgency=medium
+
+  * UX polish: first-run config init, table CLI, secrets show/stdin, VPN delete.
+  * GUI: domain refresh, RU traffic, diagnostics chip, tray hide notify, uplink labels.
+  * App routing: vpn-switch-appsd (cgroup/fwmark) + systemd user unit; priv apps flush.
+  * DX: CI, Makefile, Service split, config schema sync, provider registry.
+
+ -- VPN Switch <vpn-switch@local>  Thu, 03 Dec 2026 11:58:00 +0300
+
 vpn-switch (0.2.1-1) unstable; urgency=medium
 
   * Deb builds via Docker (Ubuntu 20.04 / glibc 2.31) for older desktops.

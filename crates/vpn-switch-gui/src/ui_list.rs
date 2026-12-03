@@ -2,7 +2,7 @@ use egui::{RichText, Sense, Ui};
 use vpn_switch_core::config::{Source, UplinkKind};
 use vpn_switch_core::types::{UplinkView, VpnConnStatus, VpnView};
 
-use crate::theme::{STATUS_ERR, STATUS_OFF, STATUS_OK, STATUS_WARN};
+use crate::theme::{ACCENT, STATUS_ERR, STATUS_OFF, STATUS_OK, STATUS_WARN};
 use crate::worker::BgCmd;
 
 pub fn draw_vpn_list(
@@ -29,8 +29,24 @@ pub fn draw_vpn_list(
     ui.add_space(4.0);
 
     if vpns.is_empty() {
-        ui.label("Нет VPN в конфиге.");
-        ui.label("'+ VPN' или Sync (NetworkManager / AnyConnect).");
+        ui.label(RichText::new("Нет VPN в конфиге.").strong());
+        ui.label("Добавьте профиль или синхронизируйте обнаруженные подключения.");
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(!busy, egui::Button::new("Синхронизировать NM/AC"))
+                .on_hover_text("vpn-switch vpn sync --source all")
+                .clicked()
+            {
+                let _ = cmd.send(BgCmd::Sync);
+            }
+            if ui
+                .add_enabled(!busy, egui::Button::new("Добавить VPN"))
+                .clicked()
+            {
+                *show_add_vpn = true;
+            }
+        });
+        ui.add_space(6.0);
     }
 
     egui::ScrollArea::vertical()
@@ -50,9 +66,7 @@ pub fn draw_vpn_list(
                             status_dot(ui, v.status);
                             ui.vertical(|ui| {
                                 ui.label(RichText::new(&v.name).strong());
-                                ui.label(
-                                    RichText::new(source_label(v.source)).small().weak(),
-                                );
+                                ui.label(RichText::new(source_label(v.source)).small().weak());
                             });
                         });
                     })
@@ -69,17 +83,17 @@ pub fn draw_vpn_list(
     ui.separator();
     ui.label(RichText::new("Uplink").strong());
     ui.label(
-        RichText::new("Default / failover LAN<->Wi-Fi")
+        RichText::new("Шлюз по умолчанию / failover LAN ↔ Wi‑Fi")
             .small()
             .weak(),
     );
     for u in uplinks {
-        let mark = if u.is_default_effective {
-            "*"
+        let (status, tip) = if u.is_default_effective {
+            ("● default", "Сейчас используется как default route")
         } else if u.up {
-            "+"
+            ("↑ up", "Интерфейс поднят, но не default")
         } else {
-            "-"
+            ("↓ down", "Интерфейс недоступен")
         };
         let kind = match u.kind {
             UplinkKind::Ethernet => "LAN",
@@ -87,12 +101,16 @@ pub fn draw_vpn_list(
         };
         let iface = u.iface.as_deref().unwrap_or("?");
         ui.horizontal(|ui| {
-            ui.label(format!(
-                "{mark} {kind} {} ({iface})",
-                if u.up { "up" } else { "down" }
-            ));
+            let label = RichText::new(format!("{status}  {kind} ({iface})"));
+            let label = if u.is_default_effective {
+                label.color(ACCENT)
+            } else {
+                label
+            };
+            ui.label(label).on_hover_text(tip);
             if ui
                 .add_enabled(!busy && u.up, egui::Button::new("Default").small())
+                .on_hover_text("Сделать этот uplink default")
                 .clicked()
             {
                 let _ = cmd.send(BgCmd::SetDefaultUplink(u.id.clone()));
@@ -100,12 +118,16 @@ pub fn draw_vpn_list(
         });
     }
     ui.add_enabled_ui(!busy, |ui| {
-        if ui.small_button("Default: auto").clicked() {
+        if ui
+            .small_button("Default: auto")
+            .on_hover_text("Автовыбор живого uplink")
+            .clicked()
+        {
             let _ = cmd.send(BgCmd::SetDefaultUplink("auto".into()));
         }
         if ui
             .small_button("Apply uplink routes")
-            .on_hover_text("policy routes for uplink groups")
+            .on_hover_text("Policy routes для групп uplink")
             .clicked()
         {
             let _ = cmd.send(BgCmd::RoutesApplyUplinks);
@@ -116,7 +138,7 @@ pub fn draw_vpn_list(
     ui.add_enabled_ui(!busy, |ui| {
         if ui
             .button("Sync")
-            .on_hover_text("vpn-switch vpn sync")
+            .on_hover_text("Добавить в конфиг найденные NM/AnyConnect (черновики)")
             .clicked()
         {
             let _ = cmd.send(BgCmd::Sync);

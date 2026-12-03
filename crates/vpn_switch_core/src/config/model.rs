@@ -120,6 +120,9 @@ pub struct Entry {
     #[serde(rename = "type")]
     pub entry_type: EntryType,
     pub value: String,
+    /// How to match an `app` entry (`binary` / `path` / `desktop`). Required for `type: app`.
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "match")]
+    pub app_match: Option<AppMatch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comment: Option<String>,
 }
@@ -130,6 +133,16 @@ pub enum EntryType {
     Ip,
     Cidr,
     Domain,
+    App,
+}
+
+/// Match kind for `type: app` entries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppMatch {
+    Binary,
+    Path,
+    Desktop,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

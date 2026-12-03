@@ -26,18 +26,13 @@ pub fn ip_netlink_effectively_ok(status: i32, stderr: &str, argv: &[&str]) -> bo
     if err.contains("file exists") {
         return true;
     }
-    let is_del = argv.iter().any(|a| *a == "del");
-    if is_del
+    argv.contains(&"del")
         && (err.contains("no such file")
             || err.contains("cannot find")
             || err.contains("no such process")
             || err.contains("not found")
             || err.contains("no such device")
             || err.contains("fib table does not exist"))
-    {
-        return true;
-    }
-    false
 }
 
 /// Build `ip` argv lists for installing a plan (table routes + per-dst rules).
@@ -123,10 +118,7 @@ pub fn execute_commands(
     dry_run: bool,
     warnings: Vec<String>,
 ) -> VpnSwitchResult<ApplyReport> {
-    let rendered: Vec<String> = commands
-        .iter()
-        .map(|c| c.join(" "))
-        .collect();
+    let rendered: Vec<String> = commands.iter().map(|c| c.join(" ")).collect();
 
     if dry_run {
         return Ok(ApplyReport {
@@ -151,11 +143,10 @@ pub fn execute_commands(
         } else {
             ErrorKind::Generic
         };
-        return Err(VpnSwitchError::new(
-            kind,
-            format!("`{}` failed: {msg}", cmd.join(" ")),
-        )
-        .with_hint("try pkexec/sudo or configure passwordless netadmin helper"));
+        return Err(
+            VpnSwitchError::new(kind, format!("`{}` failed: {msg}", cmd.join(" ")))
+                .with_hint("try pkexec/sudo or configure passwordless netadmin helper"),
+        );
     }
 
     Ok(ApplyReport {

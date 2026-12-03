@@ -4169,7 +4169,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vpn-switch"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "clap",
  "serde",
@@ -4180,8 +4180,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "vpn-switch-appsd"
+version = "0.3.0"
+dependencies = [
+ "clap",
+ "serde_json",
+ "tracing",
+ "tracing-subscriber",
+ "vpn_switch_core",
+]
+
+[[package]]
 name = "vpn-switch-gui"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "eframe",
  "egui",
@@ -4197,14 +4208,14 @@ dependencies = [
 
 [[package]]
 name = "vpn-switch-priv"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "vpn_switch_core",
 ]
 
 [[package]]
 name = "vpn_switch_core"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "dns-lookup",
  "ipnet",

@@ -4,10 +4,7 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::error::{VpnSwitchError, VpnSwitchResult};
 
-const VPN_BIN_PREFIXES: &[&str] = &[
-    "/opt/cisco/anyconnect/",
-    "/opt/cisco/secureclient/",
-];
+const VPN_BIN_PREFIXES: &[&str] = &["/opt/cisco/anyconnect/", "/opt/cisco/secureclient/"];
 
 const HELPER_FIXED: &[&str] = &[
     "/usr/libexec/vpn-switch-priv",
@@ -18,7 +15,9 @@ const HELPER_FIXED: &[&str] = &[
 pub fn validate_vpn_bin(path: &str) -> VpnSwitchResult<()> {
     let path = path.trim();
     if path.is_empty() {
-        return Err(VpnSwitchError::validation("anyconnect.vpn_bin must be non-empty"));
+        return Err(VpnSwitchError::validation(
+            "anyconnect.vpn_bin must be non-empty",
+        ));
     }
     reject_unsafe_path(path, "anyconnect.vpn_bin")?;
     if !VPN_BIN_PREFIXES.iter().any(|p| path.starts_with(p)) {
@@ -40,7 +39,9 @@ pub fn validate_script_path(path: &str) -> VpnSwitchResult<()> {
     let p = Path::new(path);
     if p.exists() {
         let canon = p.canonicalize().map_err(|e| {
-            VpnSwitchError::validation(format!("anyconnect.script '{path}' canonicalize failed: {e}"))
+            VpnSwitchError::validation(format!(
+                "anyconnect.script '{path}' canonicalize failed: {e}"
+            ))
         })?;
         if !canon.is_file() {
             return Err(VpnSwitchError::validation(format!(

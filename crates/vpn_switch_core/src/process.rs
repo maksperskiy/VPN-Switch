@@ -24,9 +24,9 @@ pub trait CommandRunner: Send + Sync {
     fn run_batch(&self, commands: &[Vec<String>]) -> VpnSwitchResult<Vec<CommandOutput>> {
         let mut outs = Vec::with_capacity(commands.len());
         for cmd in commands {
-            let (prog, args) = cmd.split_first().ok_or_else(|| {
-                VpnSwitchError::new(ErrorKind::Generic, "empty command in batch")
-            })?;
+            let (prog, args) = cmd
+                .split_first()
+                .ok_or_else(|| VpnSwitchError::new(ErrorKind::Generic, "empty command in batch"))?;
             let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
             outs.push(self.run(prog, &arg_refs)?);
         }
@@ -92,10 +92,10 @@ impl ScriptedRunner {
 
 impl CommandRunner for ScriptedRunner {
     fn run(&self, program: &str, args: &[&str]) -> VpnSwitchResult<CommandOutput> {
-        self.calls
-            .lock()
-            .expect("calls")
-            .push((program.to_string(), args.iter().map(|s| (*s).to_string()).collect()));
+        self.calls.lock().expect("calls").push((
+            program.to_string(),
+            args.iter().map(|s| (*s).to_string()).collect(),
+        ));
         let mut q = self.responses.lock().expect("responses");
         if q.is_empty() {
             return Err(VpnSwitchError::new(

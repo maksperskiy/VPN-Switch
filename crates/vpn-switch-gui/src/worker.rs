@@ -8,8 +8,8 @@ use vpn_switch_core::config::{Entry, EntryType, Group};
 use vpn_switch_core::doctor::DoctorReport;
 use vpn_switch_core::import_export::MergeMode;
 use vpn_switch_core::routing::{ApplyReport, ClientRoute, RoutingPlanSet};
-use vpn_switch_core::traffic::TrafficSnapshot;
 use vpn_switch_core::secrets::AcSecrets;
+use vpn_switch_core::traffic::TrafficSnapshot;
 use vpn_switch_core::types::{SyncSource, UplinkView, VpnAddRequest, VpnMetaUpdate, VpnView};
 use vpn_switch_core::Service;
 
@@ -22,10 +22,19 @@ pub enum BgCmd {
     /// Full reconnect cycle: down (best-effort) then up.
     VpnReconnect(String),
     Sync,
-    RoutesApply { vpn: Option<String>, dry_run: bool },
-    RoutesClear { vpn: Option<String> },
-    RoutesPreview { vpn: Option<String> },
-    RoutesRefresh { vpn: Option<String> },
+    RoutesApply {
+        vpn: Option<String>,
+        dry_run: bool,
+    },
+    RoutesClear {
+        vpn: Option<String>,
+    },
+    RoutesPreview {
+        vpn: Option<String>,
+    },
+    RoutesRefresh {
+        vpn: Option<String>,
+    },
     SanitizeVpn(String),
     GroupSetEnabled {
         vpn: String,
@@ -62,7 +71,9 @@ pub enum BgCmd {
         replace: bool,
     },
     Validate,
-    TrafficSample { window_sec: u32 },
+    TrafficSample {
+        window_sec: u32,
+    },
     LoadClientRoutes(String),
     VpnUpdateMeta {
         vpn: String,
@@ -73,6 +84,9 @@ pub enum BgCmd {
     VpnAdd {
         request: VpnAddRequest,
         password: Option<String>,
+    },
+    VpnRemove {
+        id: String,
     },
     SetDefaultUplink(String),
     RoutesApplyUplinks,
@@ -231,10 +245,7 @@ fn handle_cmd(service: &Service, cmd: BgCmd, ui_tx: &Sender<UiEvent>) {
         },
         BgCmd::VpnUp(id) => match service.vpn_up(&id) {
             Ok(s) => {
-                let _ = ui_tx.send(UiEvent::Log(format!(
-                    "vpn up {id}: {:?}",
-                    s.status
-                )));
+                let _ = ui_tx.send(UiEvent::Log(format!("vpn up {id}: {:?}", s.status)));
                 if let Some(w) = &s.warning {
                     let _ = ui_tx.send(UiEvent::Log(format!("warning: {w}")));
                 }
@@ -245,10 +256,7 @@ fn handle_cmd(service: &Service, cmd: BgCmd, ui_tx: &Sender<UiEvent>) {
         },
         BgCmd::VpnDown(id) => match service.vpn_down(&id) {
             Ok(s) => {
-                let _ = ui_tx.send(UiEvent::Log(format!(
-                    "vpn down {id}: {:?}",
-                    s.status
-                )));
+                let _ = ui_tx.send(UiEvent::Log(format!("vpn down {id}: {:?}", s.status)));
                 refresh_list(service, ui_tx);
                 load_client_routes(service, &id, ui_tx);
             }
@@ -264,10 +272,7 @@ fn handle_cmd(service: &Service, cmd: BgCmd, ui_tx: &Sender<UiEvent>) {
             }
             match service.vpn_up(&id) {
                 Ok(s) => {
-                    let ok = matches!(
-                        s.status,
-                        vpn_switch_core::types::VpnConnStatus::Connected
-                    );
+                    let ok = matches!(s.status, vpn_switch_core::types::VpnConnStatus::Connected);
                     let message = format!("vpn reconnect {id}: {:?}", s.status);
                     let _ = ui_tx.send(UiEvent::Log(message.clone()));
                     if let Some(w) = &s.warning {
@@ -339,9 +344,7 @@ fn handle_cmd(service: &Service, cmd: BgCmd, ui_tx: &Sender<UiEvent>) {
         },
         BgCmd::SanitizeVpn(id) => match service.sanitize_vpn(&id) {
             Ok(()) => {
-                let _ = ui_tx.send(UiEvent::Log(format!(
-                    "default route stripped for {id}"
-                )));
+                let _ = ui_tx.send(UiEvent::Log(format!("default route stripped for {id}")));
                 refresh_list(service, ui_tx);
             }
             Err(e) => send_err(ui_tx, e.message, e.hint),
@@ -432,14 +435,7 @@ fn handle_cmd(service: &Service, cmd: BgCmd, ui_tx: &Sender<UiEvent>) {
                 } else {
                     MergeMode::Merge
                 };
-                match service.import(
-                    &data,
-                    vpn.as_deref(),
-                    group.as_deref(),
-                    mode,
-                    false,
-                    false,
-                ) {
+                match service.import(&data, vpn.as_deref(), group.as_deref(), mode, false, false) {
                     Ok(r) => {
                         let _ = ui_tx.send(UiEvent::Log(format!(
                             "import {}: added={} skipped={}",
@@ -480,29 +476,27 @@ fn handle_cmd(service: &Service, cmd: BgCmd, ui_tx: &Sender<UiEvent>) {
             update,
             password,
             sync_secrets,
-        } => {
-            match service.vpn_update_meta(&vpn, update.clone()) {
-                Ok(()) => {
-                    if sync_secrets {
-                        let ac = update.anyconnect.clone().unwrap_or_default();
-                        let secrets = AcSecrets {
-                            host: ac.host,
-                            group: ac.group,
-                            user: ac.user,
-                            password: password.filter(|p| !p.is_empty()),
-                        };
-                        let keep = secrets.password.is_none();
-                        if let Err(e) = service.vpn_secrets_write(&vpn, secrets, keep) {
-                            send_err(ui_tx, e.message, e.hint);
-                            return;
-                        }
+        } => match service.vpn_update_meta(&vpn, update.clone()) {
+            Ok(()) => {
+                if sync_secrets {
+                    let ac = update.anyconnect.clone().unwrap_or_default();
+                    let secrets = AcSecrets {
+                        host: ac.host,
+                        group: ac.group,
+                        user: ac.user,
+                        password: password.filter(|p| !p.is_empty()),
+                    };
+                    let keep = secrets.password.is_none();
+                    if let Err(e) = service.vpn_secrets_write(&vpn, secrets, keep) {
+                        send_err(ui_tx, e.message, e.hint);
+                        return;
                     }
-                    let _ = ui_tx.send(UiEvent::Log(format!("vpn settings saved: {vpn}")));
-                    refresh_list(service, ui_tx);
                 }
-                Err(e) => send_err(ui_tx, e.message, e.hint),
+                let _ = ui_tx.send(UiEvent::Log(format!("vpn settings saved: {vpn}")));
+                refresh_list(service, ui_tx);
             }
-        }
+            Err(e) => send_err(ui_tx, e.message, e.hint),
+        },
         BgCmd::VpnAdd { request, password } => {
             let id = request.id.clone();
             match service.vpn_add(request, password.as_deref()) {
@@ -513,6 +507,13 @@ fn handle_cmd(service: &Service, cmd: BgCmd, ui_tx: &Sender<UiEvent>) {
                 Err(e) => send_err(ui_tx, e.message, e.hint),
             }
         }
+        BgCmd::VpnRemove { id } => match service.vpn_remove(&id) {
+            Ok(()) => {
+                let _ = ui_tx.send(UiEvent::Log(format!("vpn removed: {id}")));
+                refresh_list(service, ui_tx);
+            }
+            Err(e) => send_err(ui_tx, e.message, e.hint),
+        },
         BgCmd::SetDefaultUplink(id) => match service.set_default_uplink(&id) {
             Ok(r) => {
                 let _ = ui_tx.send(UiEvent::Log(format!(

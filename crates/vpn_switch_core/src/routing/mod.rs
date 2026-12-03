@@ -1,9 +1,15 @@
+mod app_plan;
 mod apply;
 mod client_routes;
 mod plan;
 mod resolve;
 mod sanitize;
 
+pub use app_plan::{
+    app_rule_pref, app_target_ids, build_app_plan, cgroup_rel_path, commands_for_app_clear,
+    commands_for_app_target, fwmark_for_table, AppEntryRef, AppRoutingPlanSet, AppTargetPlan,
+    APP_RULE_PREF_BASE, FWMARK_BASE,
+};
 pub use apply::{
     commands_for_apply, commands_for_clear, execute_commands, ip_netlink_effectively_ok,
     rule_priority, ApplyReport,

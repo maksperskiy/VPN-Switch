@@ -13,9 +13,9 @@ use vpn_switch_core::types::{UplinkView, VpnConnStatus, VpnView};
 use vpn_switch_core::Service;
 
 use crate::dialogs::{
-    about_window, add_entry_window, add_group_window, confirm_clear_window, doctor_banner,
-    doctor_window, preview_window, traffic_route_window, vpn_add_window, vpn_settings_window,
-    DialogState,
+    about_window, add_entry_window, add_group_window, confirm_apply_all_window,
+    confirm_clear_window, confirm_remove_vpn_window, doctor_banner, doctor_window, preview_window,
+    traffic_route_window, vpn_add_window, vpn_settings_window, DialogState,
 };
 use crate::notify_desktop;
 use crate::reconnect::{
@@ -48,6 +48,8 @@ pub struct VpnSwitchApp {
     doctor: Option<DoctorReport>,
     log: Vec<String>,
     show_log: bool,
+    /// Transient error banner (Privilege/Auth hints).
+    error_banner: Option<String>,
     busy: bool,
     /// vpn_id → want_connected while connect/disconnect is in flight (multi-VPN).
     pending_conn: HashMap<String, bool>,
@@ -56,10 +58,13 @@ pub struct VpnSwitchApp {
     last_poll: Instant,
     last_doctor: Instant,
     last_domain_refresh: Instant,
+    domain_refreshed_at: Instant,
+    expecting_domain_refresh: bool,
     domain_refresh_sec: u32,
     poll_inflight: bool,
     doctor_inflight: bool,
     request_focus: bool,
+    tray_hide_notified: bool,
     main_tab: MainTab,
     traffic_window_sec: u32,
     traffic: Option<TrafficSnapshot>,
@@ -101,7 +106,8 @@ impl VpnSwitchApp {
             client_routes: vec![],
             doctor: None,
             log: vec![],
-            show_log: true,
+            show_log: false,
+            error_banner: None,
             busy: false,
             pending_conn: HashMap::new(),
             config_path: service.config_path().to_path_buf(),
@@ -109,10 +115,13 @@ impl VpnSwitchApp {
             last_poll: Instant::now(),
             last_doctor: Instant::now(),
             last_domain_refresh: Instant::now(),
+            domain_refreshed_at: Instant::now(),
+            expecting_domain_refresh: false,
             domain_refresh_sec,
             poll_inflight: true,
             doctor_inflight: true,
             request_focus: false,
+            tray_hide_notified: false,
             main_tab: MainTab::Vpn,
             traffic_window_sec: 60,
             traffic: None,
@@ -181,15 +190,12 @@ impl VpnSwitchApp {
                 .map(|v| v.name.as_str())
                 .unwrap_or(id.as_str());
             self.push_log(format!("auto-reconnect: {name} ({id})"));
-            notify_desktop::notify(
-                "VPN Switch",
-                &format!("Переподключение: {name}"),
-            );
+            notify_desktop::notify("VPN Switch", &format!("Переподключение: {name}"));
             let _ = self.cmd().send(BgCmd::VpnReconnect(id));
         }
     }
 
-    fn open_traffic_route_dialog(&mut self, vpn_id: String, remote_ip: String, app: Option<String>) {
+    fn open_traffic_route_dialog(&mut self, vpn_id: String, remote_ip: String, apps: Vec<String>) {
         let groups = self.groups_by_vpn.get(&vpn_id).cloned().unwrap_or_default();
         let default_group = groups
             .iter()
@@ -200,7 +206,9 @@ impl VpnSwitchApp {
         self.dialogs.traffic_route_is_uplink = false;
         self.dialogs.traffic_route_vpn = vpn_id.clone();
         self.dialogs.traffic_route_ip = remote_ip;
-        self.dialogs.traffic_route_app = app.unwrap_or_default();
+        self.dialogs.traffic_route_selected_app = apps.first().cloned().unwrap_or_default();
+        self.dialogs.traffic_route_apps = apps;
+        self.dialogs.traffic_route_redirect_app = false;
         self.dialogs.traffic_route_groups = groups;
         self.dialogs.traffic_route_group = default_group;
         self.dialogs.traffic_route_apply = true;
@@ -212,7 +220,7 @@ impl VpnSwitchApp {
         &mut self,
         uplink_id: String,
         remote_ip: String,
-        app: Option<String>,
+        apps: Vec<String>,
     ) {
         let groups = self
             .groups_by_vpn
@@ -228,7 +236,9 @@ impl VpnSwitchApp {
         self.dialogs.traffic_route_is_uplink = true;
         self.dialogs.traffic_route_vpn = uplink_id.clone();
         self.dialogs.traffic_route_ip = remote_ip;
-        self.dialogs.traffic_route_app = app.unwrap_or_default();
+        self.dialogs.traffic_route_selected_app = apps.first().cloned().unwrap_or_default();
+        self.dialogs.traffic_route_apps = apps;
+        self.dialogs.traffic_route_redirect_app = false;
         self.dialogs.traffic_route_groups = groups;
         self.dialogs.traffic_route_group = default_group;
         self.dialogs.traffic_route_apply = true;
@@ -296,10 +306,7 @@ impl VpnSwitchApp {
                         .map(|v| v.name.clone())
                         .unwrap_or_else(|| id.clone());
                     if ok {
-                        notify_desktop::notify(
-                            "VPN Switch",
-                            &format!("Подключено: {name}"),
-                        );
+                        notify_desktop::notify("VPN Switch", &format!("Подключено: {name}"));
                     } else {
                         notify_desktop::notify(
                             "VPN Switch",
@@ -372,14 +379,23 @@ impl VpnSwitchApp {
                     self.dialogs.show_preview = true;
                 }
                 UiEvent::Apply(r) => {
-                    self.dialogs.last_apply = Some(r);
-                    self.dialogs.show_preview = true;
+                    if self.expecting_domain_refresh {
+                        self.expecting_domain_refresh = false;
+                        self.domain_refreshed_at = Instant::now();
+                        self.dialogs.last_apply = Some(r);
+                        // Background domain refresh must not pop the preview window.
+                        self.push_log("домены/маршруты обновлены (фоновый refresh)");
+                    } else {
+                        self.dialogs.last_apply = Some(r);
+                        self.dialogs.show_preview = true;
+                    }
                 }
                 UiEvent::Log(s) => self.push_log(s),
                 UiEvent::Error(s) => {
                     self.poll_inflight = false;
                     self.doctor_inflight = false;
                     self.traffic_inflight = false;
+                    self.expecting_domain_refresh = false;
                     // Keep cancel/disconnect intent if any VPN was toggled off mid-connect
                     // (VpnUp often errors after we kill the hung script).
                     let keep_off: Vec<String> = self
@@ -393,6 +409,8 @@ impl VpnSwitchApp {
                     } else {
                         self.pending_conn.retain(|id, _| keep_off.contains(id));
                     }
+                    self.error_banner = Some(s.clone());
+                    self.show_log = true;
                     self.push_log(format!("ошибка: {s}"));
                 }
                 UiEvent::Busy(b) => {
@@ -401,8 +419,7 @@ impl VpnSwitchApp {
                         self.pending_conn.retain(|id, want_on| {
                             *want_on
                                 && self.vpns.iter().any(|v| {
-                                    v.id == *id
-                                        && matches!(v.status, VpnConnStatus::Connecting)
+                                    v.id == *id && matches!(v.status, VpnConnStatus::Connecting)
                                 })
                         });
                     }
@@ -423,10 +440,9 @@ impl VpnSwitchApp {
                     std::process::exit(0);
                 }
                 TrayAction::ApplyAll => {
-                    let _ = self.cmd().send(BgCmd::RoutesApply {
-                        vpn: None,
-                        dry_run: false,
-                    });
+                    let _ = self.cmd().send(BgCmd::RoutesPreview { vpn: None });
+                    self.dialogs.confirm_apply_all = true;
+                    self.request_focus = true;
                 }
                 TrayAction::VpnUp(id) => {
                     self.set_want_connected(&id, true);
@@ -458,10 +474,13 @@ impl eframe::App for VpnSwitchApp {
             self.last_doctor = Instant::now();
             let _ = self.cmd().send(BgCmd::Doctor);
         }
-        let _ = (
-            self.last_domain_refresh,
-            self.domain_refresh_sec,
-        );
+        if self.last_domain_refresh.elapsed()
+            > Duration::from_secs(u64::from(self.domain_refresh_sec))
+        {
+            self.last_domain_refresh = Instant::now();
+            self.expecting_domain_refresh = true;
+            let _ = self.cmd().send(BgCmd::RoutesRefresh { vpn: None });
+        }
 
         if self.main_tab == MainTab::Traffic
             && !self.traffic_ui.paused
@@ -486,7 +505,14 @@ impl eframe::App for VpnSwitchApp {
             if self.tray.is_some() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-                self.push_log("window hidden to tray (Quit from tray menu or ...)");
+                self.push_log("окно скрыто в трей (Выход — из меню трея или …)");
+                if !self.tray_hide_notified {
+                    self.tray_hide_notified = true;
+                    notify_desktop::notify(
+                        "VPN Switch",
+                        "Окно скрыто — приложение продолжает работать в трее. Выход: меню трея → Выход.",
+                    );
+                }
             }
         }
 
@@ -518,6 +544,13 @@ impl eframe::App for VpnSwitchApp {
                         }
                         if ui.button("Скрыть в трей").clicked() {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                            if !self.tray_hide_notified {
+                                self.tray_hide_notified = true;
+                                notify_desktop::notify(
+                                    "VPN Switch",
+                                    "Окно скрыто — приложение продолжает работать в трее. Выход: меню трея → Выход.",
+                                );
+                            }
                             ui.close_menu();
                         }
                         if ui
@@ -529,7 +562,7 @@ impl eframe::App for VpnSwitchApp {
                             std::process::exit(0);
                         }
                     });
-                    if ui.button("Doctor").clicked() {
+                    if ui.button("Диагностика").clicked() {
                         let _ = self.cmd().send(BgCmd::Doctor);
                         self.dialogs.show_doctor = true;
                     }
@@ -540,6 +573,17 @@ impl eframe::App for VpnSwitchApp {
                 });
             });
             doctor_banner(ui, self.doctor.as_ref(), &mut self.dialogs.show_doctor);
+            if let Some(err) = self.error_banner.clone() {
+                ui.horizontal(|ui| {
+                    ui.colored_label(egui::Color32::from_rgb(200, 80, 80), &err);
+                    if ui.small_button("×").clicked() {
+                        self.error_banner = None;
+                    }
+                    if ui.small_button("журнал").clicked() {
+                        self.show_log = true;
+                    }
+                });
+            }
         });
 
         egui::TopBottomPanel::bottom("log")
@@ -604,6 +648,7 @@ impl eframe::App for VpnSwitchApp {
                                 .unwrap_or(false)
                         })
                         .unwrap_or(false);
+                    let mut want_domain_refresh = false;
                     draw_detail(
                         ui,
                         selected_view,
@@ -615,7 +660,12 @@ impl eframe::App for VpnSwitchApp {
                         &mut self.reconnect,
                         &mut self.dialogs,
                         &cmd,
+                        Some(self.domain_refreshed_at.elapsed()),
+                        &mut want_domain_refresh,
                     );
+                    if want_domain_refresh {
+                        self.expecting_domain_refresh = true;
+                    }
                 });
             }
             MainTab::Traffic => {
@@ -649,16 +699,16 @@ impl eframe::App for VpnSwitchApp {
                         TrafficAction::RouteToVpn {
                             vpn_id,
                             remote_ip,
-                            app,
+                            apps,
                         } => {
-                            self.open_traffic_route_dialog(vpn_id, remote_ip, app);
+                            self.open_traffic_route_dialog(vpn_id, remote_ip, apps);
                         }
                         TrafficAction::RouteToUplink {
                             uplink_id,
                             remote_ip,
-                            app,
+                            apps,
                         } => {
-                            self.open_traffic_route_uplink(uplink_id, remote_ip, app);
+                            self.open_traffic_route_uplink(uplink_id, remote_ip, apps);
                         }
                     }
                 }
@@ -687,9 +737,9 @@ impl eframe::App for VpnSwitchApp {
             self.selected = Some(id);
         }
 
-        if let Some((target, group, entry, apply)) = traffic_route_window(ctx, &mut self.dialogs)
-        {
+        if let Some((target, group, entry, apply)) = traffic_route_window(ctx, &mut self.dialogs) {
             let is_uplink = self.dialogs.traffic_route_is_uplink;
+            let is_app = matches!(entry.entry_type, vpn_switch_core::config::EntryType::App);
             self.push_log(format!(
                 "traffic -> {}/{group}: {} {:?}",
                 if is_uplink {
@@ -722,6 +772,9 @@ impl eframe::App for VpnSwitchApp {
                     });
                 }
             }
+            if is_app {
+                ensure_appsd_running(&mut self.log);
+            }
         }
 
         if let Some((group, entry)) = add_entry_window(ctx, &mut self.dialogs) {
@@ -744,6 +797,56 @@ impl eframe::App for VpnSwitchApp {
             let _ = self.cmd().send(BgCmd::RoutesClear {
                 vpn: self.selected.clone(),
             });
+        }
+
+        if confirm_apply_all_window(ctx, &mut self.dialogs) {
+            let _ = self.cmd().send(BgCmd::RoutesApply {
+                vpn: None,
+                dry_run: false,
+            });
+        }
+
+        if let Some(id) = confirm_remove_vpn_window(ctx, &mut self.dialogs) {
+            if self.selected.as_deref() == Some(id.as_str()) {
+                self.selected = None;
+                self.groups.clear();
+                self.client_routes.clear();
+            }
+            self.reconnect.remove(&id);
+            self.pending_conn.remove(&id);
+            let _ = self.cmd().send(BgCmd::VpnRemove { id });
+        }
+    }
+}
+
+/// Best-effort: start user systemd unit so new PIDs keep getting classified.
+fn ensure_appsd_running(log: &mut Vec<String>) {
+    let status = std::process::Command::new("systemctl")
+        .args(["--user", "is-active", "vpn-switch-appsd.service"])
+        .output();
+    if let Ok(out) = &status {
+        if out.status.success() {
+            return;
+        }
+    }
+    match std::process::Command::new("systemctl")
+        .args(["--user", "start", "vpn-switch-appsd.service"])
+        .output()
+    {
+        Ok(out) if out.status.success() => {
+            log.push("started vpn-switch-appsd (user unit)".into());
+        }
+        Ok(out) => {
+            let err = String::from_utf8_lossy(&out.stderr);
+            log.push(format!(
+                "vpn-switch-appsd not running — enable with: systemctl --user enable --now vpn-switch-appsd ({})",
+                err.trim()
+            ));
+        }
+        Err(e) => {
+            log.push(format!(
+                "vpn-switch-appsd: cannot start via systemctl ({e}); run vpn-switch-appsd manually"
+            ));
         }
     }
 }

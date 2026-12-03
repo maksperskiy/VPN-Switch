@@ -20,17 +20,12 @@ pub fn export_config(
             )),
         },
         ExportScope::Vpn => {
-            let vpn_id = vpn_id.ok_or_else(|| {
-                VpnSwitchError::validation("export vpn scope requires --vpn")
+            let vpn_id = vpn_id
+                .ok_or_else(|| VpnSwitchError::validation("export vpn scope requires --vpn"))?;
+            let vpn = config.vpns.iter().find(|v| v.id == vpn_id).ok_or_else(|| {
+                VpnSwitchError::new(ErrorKind::NotFound, format!("vpn '{vpn_id}' not found"))
+                    .with_vpn(vpn_id)
             })?;
-            let vpn = config
-                .vpns
-                .iter()
-                .find(|v| v.id == vpn_id)
-                .ok_or_else(|| {
-                    VpnSwitchError::new(ErrorKind::NotFound, format!("vpn '{vpn_id}' not found"))
-                        .with_vpn(vpn_id)
-                })?;
             let envelope = ExportEnvelope {
                 vpn_switch_export: ExportBody {
                     version: 1,
@@ -49,25 +44,26 @@ pub fn export_config(
             }
         }
         ExportScope::Group => {
-            let vpn_id = vpn_id.ok_or_else(|| {
-                VpnSwitchError::validation("export group scope requires --vpn")
+            let vpn_id = vpn_id
+                .ok_or_else(|| VpnSwitchError::validation("export group scope requires --vpn"))?;
+            let group_id = group_id
+                .ok_or_else(|| VpnSwitchError::validation("export group scope requires --group"))?;
+            let vpn = config.vpns.iter().find(|v| v.id == vpn_id).ok_or_else(|| {
+                VpnSwitchError::new(ErrorKind::NotFound, format!("vpn '{vpn_id}' not found"))
+                    .with_vpn(vpn_id)
             })?;
-            let group_id = group_id.ok_or_else(|| {
-                VpnSwitchError::validation("export group scope requires --group")
-            })?;
-            let vpn = config
-                .vpns
+            let group = vpn
+                .groups
                 .iter()
-                .find(|v| v.id == vpn_id)
+                .find(|g| g.id == group_id)
                 .ok_or_else(|| {
-                    VpnSwitchError::new(ErrorKind::NotFound, format!("vpn '{vpn_id}' not found"))
-                        .with_vpn(vpn_id)
-                })?;
-            let group = vpn.groups.iter().find(|g| g.id == group_id).ok_or_else(|| {
-                VpnSwitchError::new(ErrorKind::NotFound, format!("group '{group_id}' not found"))
+                    VpnSwitchError::new(
+                        ErrorKind::NotFound,
+                        format!("group '{group_id}' not found"),
+                    )
                     .with_vpn(vpn_id)
                     .with_group(group_id)
-            })?;
+                })?;
             match format {
                 ExportFormat::Text => Ok(entries_to_text(&group.entries)),
                 ExportFormat::Yaml | ExportFormat::Json => {

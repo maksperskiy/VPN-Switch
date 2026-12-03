@@ -53,10 +53,7 @@ pub fn parse_ss_output(stdout: &str, proto: FlowProto) -> Vec<SocketFlow> {
         if parts.len() < 2 {
             continue;
         }
-        let (local, remote, users) = if parts
-            .last()
-            .is_some_and(|t| t.starts_with("users:"))
-        {
+        let (local, remote, users) = if parts.last().is_some_and(|t| t.starts_with("users:")) {
             if parts.len() < 3 {
                 continue;
             }

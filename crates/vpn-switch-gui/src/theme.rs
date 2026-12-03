@@ -41,8 +41,7 @@ pub fn toggle_switch(ui: &mut Ui, on: &mut bool, enabled: bool) -> bool {
         track = Color32::from_rgba_unmultiplied(track.r(), track.g(), track.b(), 140);
         knob = Color32::from_gray(200);
     }
-    ui.painter()
-        .rect_filled(rect.shrink(1.0), 11.0, track);
+    ui.painter().rect_filled(rect.shrink(1.0), 11.0, track);
     let knob_r = 8.0;
     let knob_x = if *on {
         rect.right() - knob_r - 4.0

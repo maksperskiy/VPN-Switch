@@ -4,7 +4,7 @@ use std::process::Command;
 
 use crate::error::{ErrorKind, VpnSwitchError, VpnSwitchResult};
 use crate::path_policy::{helper_beside_exe, is_allowed_helper_path};
-use crate::priv_whitelist::validate_ip_argv;
+use crate::priv_whitelist::validate_priv_argv;
 use crate::process::{CommandOutput, CommandRunner, SystemRunner};
 
 thread_local! {
@@ -75,7 +75,7 @@ impl HybridRunner {
         full.push(program.to_string());
         full.extend(args.iter().map(|s| (*s).to_string()));
         let refs: Vec<&str> = full.iter().map(String::as_str).collect();
-        validate_ip_argv(&refs)?;
+        validate_priv_argv(&refs)?;
 
         let mut cmd = self.helper_base_cmd()?;
         cmd.arg("--").arg(program).args(args);
@@ -96,10 +96,13 @@ impl HybridRunner {
         })
     }
 
-    fn run_via_helper_batch(&self, commands: &[Vec<String>]) -> VpnSwitchResult<Vec<CommandOutput>> {
+    fn run_via_helper_batch(
+        &self,
+        commands: &[Vec<String>],
+    ) -> VpnSwitchResult<Vec<CommandOutput>> {
         for cmd in commands {
             let refs: Vec<&str> = cmd.iter().map(String::as_str).collect();
-            validate_ip_argv(&refs)?;
+            validate_priv_argv(&refs)?;
         }
 
         let mut c = self.helper_base_cmd()?;
@@ -144,12 +147,24 @@ impl HybridRunner {
 
 impl CommandRunner for HybridRunner {
     fn run(&self, program: &str, args: &[&str]) -> VpnSwitchResult<CommandOutput> {
-        if program != "ip" {
+        if !is_priv_program(program) {
             return self.run_direct(program, args);
         }
 
-        if is_read_only_ip(args) {
+        if program == "ip" && is_read_only_ip(args) {
             return self.run_direct(program, args);
+        }
+
+        // cgroup/apps are always via helper (need root for /sys/fs/cgroup + nft).
+        if program == "cgroup" || program == "apps" {
+            if !self.elevate_allowed() {
+                return Ok(CommandOutput {
+                    status: 1,
+                    stdout: String::new(),
+                    stderr: "elevation disabled".into(),
+                });
+            }
+            return self.run_via_helper(program, args);
         }
 
         let direct = self.run_direct(program, args)?;
@@ -177,10 +192,12 @@ impl CommandRunner for HybridRunner {
             return Ok(vec![]);
         }
 
-        let all_ip = commands
-            .iter()
-            .all(|c| c.first().map(String::as_str) == Some("ip"));
-        if !all_ip {
+        let all_priv = commands.iter().all(|c| {
+            c.first()
+                .map(|s| is_priv_program(s.as_str()))
+                .unwrap_or(false)
+        });
+        if !all_priv {
             let mut outs = Vec::with_capacity(commands.len());
             for cmd in commands {
                 let (prog, args) = cmd.split_first().ok_or_else(|| {
@@ -195,19 +212,34 @@ impl CommandRunner for HybridRunner {
         let mut outs = Vec::with_capacity(commands.len());
         let mut i = 0;
         while i < commands.len() {
+            let prog = commands[i][0].as_str();
             let args: Vec<&str> = commands[i][1..].iter().map(String::as_str).collect();
-            if is_read_only_ip(&args) {
+            if prog == "ip" && is_read_only_ip(&args) {
                 outs.push(self.run_direct("ip", &args)?);
                 i += 1;
                 continue;
             }
-            let direct = self.run_direct("ip", &args)?;
+            if prog == "cgroup" || prog == "apps" {
+                if !self.elevate_allowed() {
+                    outs.push(CommandOutput {
+                        status: 1,
+                        stdout: String::new(),
+                        stderr: "elevation disabled".into(),
+                    });
+                    i += 1;
+                    continue;
+                }
+                // Elevate remaining mutating priv commands in one pkexec.
+                let rest = self.run_via_helper_batch(&commands[i..])?;
+                outs.extend(rest);
+                return Ok(outs);
+            }
+            let direct = self.run_direct(prog, &args)?;
             if direct.success() || !looks_like_privilege_failure(&direct) {
                 outs.push(direct);
                 i += 1;
                 continue;
             }
-            // One pkexec for remaining mutating commands.
             if !self.elevate_allowed() {
                 outs.push(direct);
                 while outs.len() < commands.len() {
@@ -229,6 +261,10 @@ impl CommandRunner for HybridRunner {
     fn set_elevate(&self, allow: bool) {
         ELEVATE_OVERRIDE.with(|c| c.set(Some(allow)));
     }
+}
+
+fn is_priv_program(program: &str) -> bool {
+    matches!(program, "ip" | "cgroup" | "apps")
 }
 
 fn is_read_only_ip(args: &[&str]) -> bool {

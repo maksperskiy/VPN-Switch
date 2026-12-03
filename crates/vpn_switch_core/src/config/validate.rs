@@ -5,7 +5,7 @@ use std::str::FromStr;
 use ipnet::IpNet;
 use regex::Regex;
 
-use super::model::{Config, Entry, EntryType, Source};
+use super::model::{AppMatch, Config, Entry, EntryType, Source};
 use crate::error::{VpnSwitchError, VpnSwitchResult};
 
 pub fn validate_config(config: &Config) -> VpnSwitchResult<()> {
@@ -94,11 +94,10 @@ pub fn validate_config(config: &Config) -> VpnSwitchResult<()> {
             .with_vpn(&vpn.id));
         }
         if !vpn_ids.insert(vpn.id.clone()) {
-            return Err(VpnSwitchError::validation(format!(
-                "duplicate vpn id '{}'",
-                vpn.id
-            ))
-            .with_vpn(&vpn.id));
+            return Err(
+                VpnSwitchError::validation(format!("duplicate vpn id '{}'", vpn.id))
+                    .with_vpn(&vpn.id),
+            );
         }
 
         if vpn.routing_table < table_min || vpn.routing_table > table_max {
@@ -142,9 +141,13 @@ pub fn validate_config(config: &Config) -> VpnSwitchResult<()> {
                 // Empty script → built-in expect/printf driver (host/user/password at connect).
                 crate::path_policy::validate_script_path(&ac.script)
                     .map_err(|e| e.with_vpn(&vpn.id))?;
-                if let Some(bin) = ac.vpn_bin.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                    crate::path_policy::validate_vpn_bin(bin)
-                        .map_err(|e| e.with_vpn(&vpn.id))?;
+                if let Some(bin) = ac
+                    .vpn_bin
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    crate::path_policy::validate_vpn_bin(bin).map_err(|e| e.with_vpn(&vpn.id))?;
                 }
             }
         }
@@ -179,16 +182,79 @@ pub fn validate_config(config: &Config) -> VpnSwitchResult<()> {
 pub fn validate_entry(entry: &Entry) -> VpnSwitchResult<()> {
     match entry.entry_type {
         EntryType::Ip => {
-            IpAddr::from_str(&entry.value).map_err(|_| {
-                VpnSwitchError::validation(format!("invalid ip '{}'", entry.value))
-            })?;
+            if entry.app_match.is_some() {
+                return Err(VpnSwitchError::validation(
+                    "match is only valid for type: app",
+                ));
+            }
+            IpAddr::from_str(&entry.value)
+                .map_err(|_| VpnSwitchError::validation(format!("invalid ip '{}'", entry.value)))?;
         }
         EntryType::Cidr => {
+            if entry.app_match.is_some() {
+                return Err(VpnSwitchError::validation(
+                    "match is only valid for type: app",
+                ));
+            }
             IpNet::from_str(&entry.value).map_err(|_| {
                 VpnSwitchError::validation(format!("invalid cidr '{}'", entry.value))
             })?;
         }
-        EntryType::Domain => validate_domain(&entry.value)?,
+        EntryType::Domain => {
+            if entry.app_match.is_some() {
+                return Err(VpnSwitchError::validation(
+                    "match is only valid for type: app",
+                ));
+            }
+            validate_domain(&entry.value)?;
+        }
+        EntryType::App => validate_app_entry(entry)?,
+    }
+    Ok(())
+}
+
+fn validate_app_entry(entry: &Entry) -> VpnSwitchResult<()> {
+    let Some(kind) = entry.app_match else {
+        return Err(VpnSwitchError::validation(
+            "type: app requires match: binary|path|desktop",
+        ));
+    };
+    let value = entry.value.trim();
+    if value.is_empty() {
+        return Err(VpnSwitchError::validation("app value must be non-empty"));
+    }
+    match kind {
+        AppMatch::Path => {
+            if !value.starts_with('/') {
+                return Err(VpnSwitchError::validation(format!(
+                    "app path '{value}' must be absolute"
+                )));
+            }
+            if value.contains('\0') || value.contains('\n') {
+                return Err(VpnSwitchError::validation(
+                    "app path contains invalid chars",
+                ));
+            }
+        }
+        AppMatch::Binary | AppMatch::Desktop => {
+            if value.len() > 128 {
+                return Err(VpnSwitchError::validation("app value too long"));
+            }
+            // Allow spaces for desktop display names (e.g. "Google Chrome").
+            if !value
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '.' | '_' | '-' | '+'))
+            {
+                return Err(VpnSwitchError::validation(format!(
+                    "invalid app {} value '{value}'",
+                    match kind {
+                        AppMatch::Binary => "binary",
+                        AppMatch::Desktop => "desktop",
+                        AppMatch::Path => "path",
+                    }
+                )));
+            }
+        }
     }
     Ok(())
 }
@@ -218,8 +284,8 @@ fn validate_domain(value: &str) -> VpnSwitchResult<()> {
             value
         )));
     }
-    let label_re = Regex::new(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
-        .expect("label regex");
+    let label_re =
+        Regex::new(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$").expect("label regex");
     for label in labels {
         if !label_re.is_match(label) {
             return Err(VpnSwitchError::validation(format!(

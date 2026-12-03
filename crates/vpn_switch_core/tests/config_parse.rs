@@ -4,8 +4,7 @@ use vpn_switch_core::config::{parse_config_str, Config, EntryType, Source};
 use vpn_switch_core::ErrorKind;
 
 fn example_yaml() -> String {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples/config.example.yaml");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/config.example.yaml");
     std::fs::read_to_string(path).expect("read examples/config.example.yaml")
 }
 
@@ -182,4 +181,91 @@ vpns:
     let ac = cfg.vpns[0].anyconnect.as_ref().unwrap();
     assert!(ac.script.is_empty());
     assert_eq!(ac.host.as_deref(), Some("dmz.example"));
+}
+
+#[test]
+fn parses_app_entry_with_match() {
+    let yaml = r#"
+version: 1
+vpns:
+  - id: office
+    name: Office
+    source: networkmanager
+    nm_connection: "Office"
+    routing_table: 100
+    groups:
+      - id: apps
+        name: Apps
+        entries:
+          - type: app
+            match: desktop
+            value: "Cursor"
+          - type: app
+            match: binary
+            value: chrome
+          - type: app
+            match: path
+            value: /usr/bin/firefox
+"#;
+    let cfg = parse_config_str(yaml).expect("parse app entries");
+    let entries = &cfg.vpns[0].groups[0].entries;
+    assert_eq!(entries.len(), 3);
+    assert_eq!(entries[0].entry_type, EntryType::App);
+    assert_eq!(
+        entries[0].app_match,
+        Some(vpn_switch_core::config::AppMatch::Desktop)
+    );
+    assert_eq!(entries[0].value, "Cursor");
+    assert_eq!(
+        entries[1].app_match,
+        Some(vpn_switch_core::config::AppMatch::Binary)
+    );
+    assert_eq!(
+        entries[2].app_match,
+        Some(vpn_switch_core::config::AppMatch::Path)
+    );
+}
+
+#[test]
+fn rejects_app_entry_without_match() {
+    let yaml = r#"
+version: 1
+vpns:
+  - id: office
+    name: Office
+    source: networkmanager
+    nm_connection: "Office"
+    routing_table: 100
+    groups:
+      - id: apps
+        name: Apps
+        entries:
+          - type: app
+            value: chrome
+"#;
+    let err = parse_config_str(yaml).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Validation);
+}
+
+#[test]
+fn rejects_app_path_not_absolute() {
+    let yaml = r#"
+version: 1
+vpns:
+  - id: office
+    name: Office
+    source: networkmanager
+    nm_connection: "Office"
+    routing_table: 100
+    groups:
+      - id: apps
+        name: Apps
+        entries:
+          - type: app
+            match: path
+            value: usr/bin/firefox
+"#;
+    let err = parse_config_str(yaml).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Validation);
+    assert!(err.message.contains("absolute") || err.message.contains("path"));
 }

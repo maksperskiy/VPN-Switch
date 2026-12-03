@@ -31,7 +31,7 @@ sudo apt install build-essential pkg-config libgtk-3-dev \
 ## Install
 
 ```bash
-sudo apt install ./dist/vpn-switch_0.2.1-1_amd64.deb
+sudo apt install ./dist/vpn-switch_0.3.0-1_amd64.deb
 mkdir -p ~/.config/vpn-switch
 cp -n /usr/share/doc/vpn-switch/examples/config.example.yaml \
   ~/.config/vpn-switch/config.yaml
@@ -47,6 +47,8 @@ Check target glibc: `ldd --version`
 | --- | --- |
 | `usr/bin/vpn-switch` | CLI |
 | `usr/bin/vpn-switch-gui` | GUI |
+| `usr/bin/vpn-switch-appsd` | App cgroup/fwmark daemon |
+| `usr/lib/systemd/user/vpn-switch-appsd.service` | user unit |
 | `usr/libexec/vpn-switch-priv` | pkexec helper |
 | `usr/share/polkit-1/actions/org.vpn_switch.priv.policy` | polkit |
 | `usr/share/applications/vpn-switch.desktop` | launcher |

@@ -72,8 +72,7 @@ impl VpnSwitchError {
     }
 
     pub fn not_implemented(message: impl Into<String>) -> Self {
-        Self::new(ErrorKind::NotImplemented, message)
-            .with_hint("not implemented in this build")
+        Self::new(ErrorKind::NotImplemented, message).with_hint("not implemented in this build")
     }
 
     pub fn exit_code(&self) -> i32 {

@@ -1,0 +1,14 @@
+[Unit]
+Description=VPN Switch app routing daemon (cgroup/fwmark)
+Documentation=file:///usr/share/doc/vpn-switch/README.md
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/vpn-switch-appsd
+Restart=on-failure
+RestartSec=2
+# Config: ~/.config/vpn-switch/config.yaml (per-user)
+
+[Install]
+WantedBy=default.target

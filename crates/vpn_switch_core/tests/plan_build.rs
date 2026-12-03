@@ -168,6 +168,7 @@ fn helper_builds_vpn_for_unit_isolation() {
         vec![Entry {
             entry_type: EntryType::Ip,
             value: "1.2.3.4".into(),
+            app_match: None,
             comment: None,
         }],
     );

@@ -13,7 +13,10 @@ pub struct SyncReport {
 }
 
 /// Add missing discovered connections as disabled drafts; never wipe groups.
-pub fn sync_discovered(config: &mut Config, discovered: &[DiscoveredVpn]) -> VpnSwitchResult<SyncReport> {
+pub fn sync_discovered(
+    config: &mut Config,
+    discovered: &[DiscoveredVpn],
+) -> VpnSwitchResult<SyncReport> {
     let mut report = SyncReport::default();
     let [lo, hi] = config.settings.table_id_range;
 
@@ -97,10 +100,7 @@ fn looks_like_tunnel_iface_name(name: &str) -> bool {
         base.strip_prefix(p)
             .is_some_and(|rest| rest.is_empty() || rest.chars().all(|c| c.is_ascii_digit()))
     };
-    is_prefix("tun")
-        || is_prefix("tap")
-        || is_prefix("cscotun")
-        || is_prefix("wg")
+    is_prefix("tun") || is_prefix("tap") || is_prefix("cscotun") || is_prefix("wg")
 }
 
 pub fn slugify(name: &str) -> String {

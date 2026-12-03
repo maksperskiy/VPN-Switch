@@ -20,7 +20,9 @@ pub fn parse_underlay(s: &str) -> Result<UnderlayPref, String> {
         "auto" => Ok(UnderlayPref::Auto),
         "lan" => Ok(UnderlayPref::Lan),
         "wifi" => Ok(UnderlayPref::Wifi),
-        other => Err(format!("invalid underlay '{other}', expected auto|lan|wifi")),
+        other => Err(format!(
+            "invalid underlay '{other}', expected auto|lan|wifi"
+        )),
     }
 }
 
@@ -35,11 +37,12 @@ pub fn parse_source(s: &str) -> Result<Source, String> {
 }
 
 pub fn find_view<'a>(list: &'a [VpnView], id: &str) -> VpnSwitchResult<&'a VpnView> {
-    list.iter().find(|v| v.id == id).ok_or_else(|| {
-        VpnSwitchError::validation(format!("vpn '{id}' not found")).with_vpn(id)
-    })
+    list.iter()
+        .find(|v| v.id == id)
+        .ok_or_else(|| VpnSwitchError::validation(format!("vpn '{id}' not found")).with_vpn(id))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn add_vpn(
     service: &Service,
     id: String,
@@ -79,6 +82,7 @@ pub fn add_vpn(
     service.vpn_add(req, password.as_deref())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn set_vpn(
     service: &Service,
     id: &str,

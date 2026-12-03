@@ -53,10 +53,7 @@ fn picks_cscotun_over_tun() {
 
 #[test]
 fn connect_auth_error_kind() {
-    let runner = ScriptedRunner::new(vec![ScriptedRunner::fail(
-        1,
-        "Login failed: bad password",
-    )]);
+    let runner = ScriptedRunner::new(vec![ScriptedRunner::fail(1, "Login failed: bad password")]);
     let ac = AnyConnectProvider::new(&runner);
     let err = ac.connect(&sample_vpn()).unwrap_err();
     assert_eq!(err.kind, ErrorKind::ProviderAuth);

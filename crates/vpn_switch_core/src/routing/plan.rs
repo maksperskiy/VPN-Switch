@@ -72,6 +72,7 @@ pub fn build_plan(
                         EntryType::Ip => "ip",
                         EntryType::Cidr => "cidr",
                         EntryType::Domain => "domain",
+                        EntryType::App => "app",
                     },
                     entry.value
                 );
@@ -110,6 +111,8 @@ pub fn build_plan(
                             entry.value
                         )),
                     },
+                    // App entries use cgroup/fwmark (see routing/app_plan.rs).
+                    EntryType::App => {}
                 }
             }
         }
@@ -218,6 +221,7 @@ fn expand_group_routes(
                     EntryType::Ip => "ip",
                     EntryType::Cidr => "cidr",
                     EntryType::Domain => "domain",
+                    EntryType::App => "app",
                 },
                 entry.value
             );
@@ -254,6 +258,7 @@ fn expand_group_routes(
                         entry.value
                     )),
                 },
+                EntryType::App => {}
             }
         }
     }

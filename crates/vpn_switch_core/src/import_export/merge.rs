@@ -39,15 +39,19 @@ pub fn merge_group_entries(
                 return Err(err);
             }
             skipped += 1;
-            warnings.push(format!("skipped invalid: {}:{}", entry_key(entry), err.message));
+            warnings.push(format!(
+                "skipped invalid: {}:{}",
+                entry_key(entry),
+                err.message
+            ));
             continue;
         }
 
-        if target
-            .entries
-            .iter()
-            .any(|e| e.entry_type == entry.entry_type && e.value == entry.value)
-        {
+        if target.entries.iter().any(|e| {
+            e.entry_type == entry.entry_type
+                && e.value == entry.value
+                && e.app_match == entry.app_match
+        }) {
             skipped += 1;
             continue;
         }
@@ -74,6 +78,10 @@ fn entry_key(entry: &Entry) -> String {
         EntryType::Ip => "ip",
         EntryType::Cidr => "cidr",
         EntryType::Domain => "domain",
+        EntryType::App => "app",
     };
-    format!("{t}:{}", entry.value)
+    match (entry.entry_type, entry.app_match) {
+        (EntryType::App, Some(m)) => format!("{t}:{:?}:{}", m, entry.value),
+        _ => format!("{t}:{}", entry.value),
+    }
 }

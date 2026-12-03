@@ -35,7 +35,13 @@ impl PathHop {
     }
 
     pub fn is_wifi(&self) -> bool {
-        matches!(self, PathHop::Lan { media: LanMedia::Wifi, .. })
+        matches!(
+            self,
+            PathHop::Lan {
+                media: LanMedia::Wifi,
+                ..
+            }
+        )
     }
 
     pub fn is_ethernet(&self) -> bool {

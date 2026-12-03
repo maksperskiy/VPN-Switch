@@ -33,11 +33,8 @@ impl<'a> NetworkManagerProvider<'a> {
 
     fn row_for_vpn(&self, vpn: &Vpn) -> VpnSwitchResult<NmRow> {
         let name = vpn.nm_connection.as_deref().ok_or_else(|| {
-            VpnSwitchError::validation(format!(
-                "vpn '{}': nm_connection required",
-                vpn.id
-            ))
-            .with_vpn(&vpn.id)
+            VpnSwitchError::validation(format!("vpn '{}': nm_connection required", vpn.id))
+                .with_vpn(&vpn.id)
         })?;
         let rows = self.list_connections()?;
         rows.into_iter()
@@ -114,11 +111,9 @@ impl VpnProvider for NetworkManagerProvider<'_> {
             } else {
                 ErrorKind::Generic
             };
-            return Err(VpnSwitchError::new(
-                kind,
-                format!("nmcli up failed: {msg}"),
-            )
-            .with_vpn(&vpn.id));
+            return Err(
+                VpnSwitchError::new(kind, format!("nmcli up failed: {msg}")).with_vpn(&vpn.id)
+            );
         }
         Ok(())
     }

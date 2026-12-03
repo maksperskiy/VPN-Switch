@@ -1,5 +1,6 @@
 //! VPN Switch core library — config, providers, routing plan/apply, Service API.
 
+pub mod apps;
 pub mod config;
 pub mod doctor;
 pub mod error;

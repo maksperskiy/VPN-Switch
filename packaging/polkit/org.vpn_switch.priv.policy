@@ -16,8 +16,8 @@
     For passwordless (optional, less safe): set allow_active to yes.
   -->
   <action id="org.vpn_switch.priv.run">
-    <description>VPN Switch network route helper</description>
-    <message>Authentication is required to manage VPN Switch policy routes</message>
+    <description>VPN Switch network route / app-mark helper</description>
+    <message>Authentication is required to manage VPN Switch policy routes and app cgroup marks</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
       <allow_inactive>auth_admin</allow_inactive>
@@ -29,8 +29,8 @@
 
   <!-- Same rights when helper is installed under /usr/libexec (deb layout). -->
   <action id="org.vpn_switch.priv.run.libexec">
-    <description>VPN Switch network route helper (/usr/libexec)</description>
-    <message>Authentication is required to manage VPN Switch policy routes</message>
+    <description>VPN Switch network route / app-mark helper (/usr/libexec)</description>
+    <message>Authentication is required to manage VPN Switch policy routes and app cgroup marks</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
       <allow_inactive>auth_admin</allow_inactive>

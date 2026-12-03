@@ -5,7 +5,9 @@ use crate::config::{Entry, EntryType};
 use crate::error::VpnSwitchResult;
 
 /// Resolve domain entries via system getaddrinfo (`ToSocketAddrs`).
-pub fn resolve_domains(entries: &[Entry]) -> VpnSwitchResult<HashMap<String, Vec<std::net::IpAddr>>> {
+pub fn resolve_domains(
+    entries: &[Entry],
+) -> VpnSwitchResult<HashMap<String, Vec<std::net::IpAddr>>> {
     let mut map = HashMap::new();
     for entry in entries {
         if entry.entry_type != EntryType::Domain {
@@ -34,10 +36,7 @@ pub fn lookup_host(host: &str) -> Vec<std::net::IpAddr> {
 }
 
 /// Collect all domain entries from enabled groups of enabled vpns (or one vpn).
-pub fn collect_domain_entries(
-    config: &crate::config::Config,
-    vpn_id: Option<&str>,
-) -> Vec<Entry> {
+pub fn collect_domain_entries(config: &crate::config::Config, vpn_id: Option<&str>) -> Vec<Entry> {
     let mut out = Vec::new();
     for vpn in &config.vpns {
         if !vpn.enabled {
@@ -76,4 +75,3 @@ pub fn collect_domain_entries(
     }
     out
 }
-

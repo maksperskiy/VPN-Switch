@@ -1,0 +1,17 @@
+[package]
+name = "vpn-switch-appsd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "VPN Switch user daemon: classify apps into cgroups for fwmark routing"
+
+[[bin]]
+name = "vpn-switch-appsd"
+path = "src/main.rs"
+
+[dependencies]
+vpn_switch_core = { workspace = true }
+clap = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+serde_json = { workspace = true }

@@ -7,4 +7,16 @@ fi
 if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
 fi
+
+EXAMPLE="/usr/share/doc/vpn-switch/examples/config.example.yaml"
+CFG_DIR="${HOME:-}/.config/vpn-switch"
+# Only print a hint when installing as a real user session (HOME set, no existing config).
+if [ -n "${HOME:-}" ] && [ -f "$EXAMPLE" ] && [ ! -f "$CFG_DIR/config.yaml" ]; then
+  echo "vpn-switch: no config yet. Create one with:"
+  echo "  vpn-switch config init"
+  echo "  # or: mkdir -p $CFG_DIR && cp -n $EXAMPLE $CFG_DIR/config.yaml"
+fi
+
+echo "vpn-switch: enable app routing daemon (per user):"
+echo "  systemctl --user enable --now vpn-switch-appsd"
 exit 0

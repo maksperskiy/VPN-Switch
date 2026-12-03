@@ -97,6 +97,20 @@ pub fn secrets_read(config_path: &Path, vpn_id: &str) -> VpnSwitchResult<AcSecre
     read_credentials_file(&path)
 }
 
+/// Best-effort remove of `secrets/<vpn_id>` (missing file is OK).
+pub fn secrets_remove(config_path: &Path, vpn_id: &str) -> VpnSwitchResult<()> {
+    let path = secrets_path(config_path, vpn_id);
+    if !path.exists() {
+        return Ok(());
+    }
+    fs::remove_file(&path).map_err(|e| {
+        VpnSwitchError::new(
+            ErrorKind::Generic,
+            format!("remove secrets {}: {e}", path.display()),
+        )
+    })
+}
+
 /// Write secrets atomically-ish; mode 0600, dir 0700.
 /// If `keep_password_if_empty` and password is None/empty, preserve existing PASSWORD.
 pub fn secrets_write(
@@ -123,7 +137,12 @@ pub fn secrets_write(
             .unwrap_or(true)
     {
         if let Ok(existing) = secrets_read(config_path, vpn_id) {
-            if secrets.password.as_ref().map(|p| p.is_empty()).unwrap_or(true) {
+            if secrets
+                .password
+                .as_ref()
+                .map(|p| p.is_empty())
+                .unwrap_or(true)
+            {
                 secrets.password = existing.password;
             }
         }
@@ -234,10 +253,8 @@ pub fn merge_connect_params(
         ));
     }
     if password.is_empty() {
-        return Err(VpnSwitchError::validation(
-            "anyconnect password is empty",
-        )
-        .with_hint("write PASSWORD=… to ~/.config/vpn-switch/secrets/<vpn-id> (chmod 600)"));
+        return Err(VpnSwitchError::validation("anyconnect password is empty")
+            .with_hint("write PASSWORD=… to ~/.config/vpn-switch/secrets/<vpn-id> (chmod 600)"));
     }
 
     Ok(AcConnectParams {
@@ -265,9 +282,8 @@ mod tests {
 
     #[test]
     fn parse_credentials_ignores_comments() {
-        let s = parse_credentials_str(
-            "# hi\nHOST=dmz.example\nGROUP=G1\nUSER=u\nPASSWORD=s3cret\n\n",
-        );
+        let s =
+            parse_credentials_str("# hi\nHOST=dmz.example\nGROUP=G1\nUSER=u\nPASSWORD=s3cret\n\n");
         assert_eq!(s.host.as_deref(), Some("dmz.example"));
         assert_eq!(s.group.as_deref(), Some("G1"));
         assert_eq!(s.user.as_deref(), Some("u"));
